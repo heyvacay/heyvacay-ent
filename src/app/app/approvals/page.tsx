@@ -10,12 +10,12 @@ import {
   StatCard,
 } from '@/components/app/ui';
 import { money, dateRange } from '@/lib/format';
-import { Plane, Receipt, Shield, Check } from '@/components/icons';
+import { Shield, Check, BookingTypeIcon } from '@/components/icons';
 
 export default function ApprovalsPage() {
   const { state, userById } = useStore();
 
-  // Travel approvals are for bookings only — hotels, flights and car rentals.
+  // Travel approvals are for bookings only — hotels, flights and rides.
   // Expense review lives in the Expenses section.
   const trips = state.bookings.filter((b) => b.status === 'pending_approval');
   const awaiting = trips.reduce((s, b) => s + b.price, 0);
@@ -25,7 +25,7 @@ export default function ApprovalsPage() {
     <div>
       <PageHeader
         title="Travel approvals"
-        subtitle="Hotels, flights and car rentals waiting on your approval. Expenses are reviewed in the Expenses section."
+        subtitle="Hotels, flights and rides waiting on your approval. Expenses are reviewed in the Expenses section."
       />
 
       <div className="grid gap-4 sm:grid-cols-2">
@@ -54,11 +54,7 @@ export default function ApprovalsPage() {
                     className="flex flex-col gap-4 sm:flex-row sm:items-center"
                   >
                     <span className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-slate-100 text-slate-500">
-                      {b.type === 'flight' ? (
-                        <Plane className="h-5 w-5" />
-                      ) : (
-                        <Receipt className="h-5 w-5" />
-                      )}
+                      <BookingTypeIcon type={b.type} className="h-5 w-5" />
                     </span>
                     <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-2">

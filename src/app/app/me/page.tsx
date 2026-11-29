@@ -10,7 +10,7 @@ import {
   StatCard,
 } from '@/components/app/ui';
 import { money, num, dateRange, daysUntil } from '@/lib/format';
-import { Plane, Receipt, Gift, ArrowRight } from '@/components/icons';
+import { Gift, ArrowRight, BookingTypeIcon } from '@/components/icons';
 
 export default function MyDashboard() {
   const { state, activeUser, spentForScope, pointsBalance } = useStore();
@@ -91,11 +91,7 @@ export default function MyDashboard() {
                     className="flex items-center gap-3 rounded-xl border border-slate-200 p-3"
                   >
                     <span className="grid h-10 w-10 shrink-0 place-items-center rounded-lg bg-slate-100 text-slate-500">
-                      {b.type === 'flight' ? (
-                        <Plane className="h-5 w-5" />
-                      ) : (
-                        <Receipt className="h-5 w-5" />
-                      )}
+                      <BookingTypeIcon type={b.type} className="h-5 w-5" />
                     </span>
                     <div className="min-w-0 flex-1">
                       <p className="font-medium text-slate-800">{b.title}</p>
@@ -135,8 +131,11 @@ export default function MyDashboard() {
           </p>
           {next && (
             <div className="mt-4 rounded-xl bg-slate-50 p-3 text-sm text-slate-600">
-              Next up: <span className="font-medium">{next.title}</span> in{' '}
-              {Math.max(0, daysUntil(next.startDate))} days.
+              Next up: <span className="font-medium">{next.title}</span>{' '}
+              {(() => {
+                const d = Math.max(0, daysUntil(next.startDate));
+                return d === 0 ? 'today.' : d === 1 ? 'tomorrow.' : `in ${d} days.`;
+              })()}
             </div>
           )}
           <Button href="/app/rewards" variant="outline" size="sm" className="mt-4 w-full">

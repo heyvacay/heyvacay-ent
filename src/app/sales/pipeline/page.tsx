@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { useCrm } from '@/lib/crmStore';
 import { Card, PageHeader, Select, StatCard } from '@/components/app/ui';
-import { money } from '@/lib/format';
+import { money, shortDate } from '@/lib/format';
 import {
   DEAL_STAGE_LABEL,
   allDeals,
@@ -91,7 +91,7 @@ function DealCard({
       <p className="mt-0.5 line-clamp-1 text-xs text-slate-400">{d.name}</p>
       <p className="mt-2 font-display text-base font-bold text-slate-900">{money(d.value)}</p>
       <p className="text-[11px] text-slate-400">
-        {d.probability}% · close {d.closeDate}
+        {d.probability}% · close {shortDate(d.closeDate)}
       </p>
       <div className="mt-2">
         <Select

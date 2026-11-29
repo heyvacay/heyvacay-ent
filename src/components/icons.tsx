@@ -161,3 +161,7 @@ export const Route = (p: IconProps) => (
     <path d="M8.5 18H14a4 4 0 0 0 0-8H9a4 4 0 0 1 0-8h1.5" />
   </Base>
 );
+
+/** The right glyph for a booking type: plane for flights, car for rides, building for hotels. */
+export const BookingTypeIcon = ({ type, ...p }: IconProps & { type: string }) =>
+  type === 'flight' ? <Plane {...p} /> : type === 'rideshare' ? <CarTaxi {...p} /> : <Building {...p} />;

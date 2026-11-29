@@ -11,7 +11,7 @@ import {
   StatCard,
 } from '@/components/app/ui';
 import { money, pct, dateRange } from '@/lib/format';
-import { Plane, Receipt } from '@/components/icons';
+import { BookingTypeIcon } from '@/components/icons';
 
 export default function AdminDashboard() {
   const {
@@ -231,11 +231,7 @@ export default function AdminDashboard() {
                   <td className="px-5 py-3 sm:px-6">
                     <div className="flex items-center gap-2.5">
                       <span className="grid h-8 w-8 place-items-center rounded-lg bg-slate-100 text-slate-500">
-                        {b.type === 'flight' ? (
-                          <Plane className="h-4 w-4" />
-                        ) : (
-                          <Receipt className="h-4 w-4" />
-                        )}
+                        <BookingTypeIcon type={b.type} className="h-4 w-4" />
                       </span>
                       <div>
                         <p className="font-medium text-slate-800">{b.title}</p>

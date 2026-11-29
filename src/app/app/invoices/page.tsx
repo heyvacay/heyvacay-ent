@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { useStore } from '@/lib/store';
 import { Badge, Button, Card, PageHeader, cn } from '@/components/app/ui';
 import { Shield, Check } from '@/components/icons';
-import { money } from '@/lib/format';
+import { money, shortDate, dateRange } from '@/lib/format';
 import type { Booking } from '@/lib/types';
 
 /** HeyVacay remit-to details shown on every invoice. */
@@ -175,7 +175,7 @@ export default function InvoicesPage() {
                   Current invoice · {money(current.total + current.lateFee)}
                 </p>
                 <p className="text-xs text-slate-500">
-                  Issued {current.issued} · due {current.due}
+                  Issued {shortDate(current.issued)} · due {shortDate(current.due)}
                   {current.weeksLate > 0 && (
                     <span className="text-red-600">
                       {' '}
@@ -289,7 +289,7 @@ function InvoiceSheet({
         <div>
           <p className="font-display text-xl font-bold text-slate-900 dark:text-white">Invoice</p>
           <p className="text-xs text-slate-500">
-            #{inv.period.replace('-', '')} · Issued {inv.issued} · Due {inv.due}
+            #{inv.period.replace('-', '')} · Issued {shortDate(inv.issued)} · Due {shortDate(inv.due)}
           </p>
         </div>
         <div className="text-right text-xs text-slate-500">
@@ -344,7 +344,7 @@ function InvoiceSheet({
                       {l.booking.roomType ? ` · ${l.booking.roomType}` : ''}
                     </td>
                     <td className="py-1.5 pr-2 text-slate-500">
-                      {l.booking.startDate} → {l.booking.endDate}
+                      {dateRange(l.booking.startDate, l.booking.endDate)}
                     </td>
                     <td className="py-1.5 pr-2 text-right">{l.nights || '—'}</td>
                     <td className="py-1.5 pr-2 text-right">{money(l.base)}</td>

@@ -808,7 +808,7 @@ function BookingModal({
           <div>
             <h2 className="font-display text-lg font-bold text-slate-900">{restaurant.name}</h2>
             <p className="text-xs text-slate-400">
-              {date} · party of {party}
+              {shortDate(date)} · party of {party}
             </p>
           </div>
           <button onClick={onClose} aria-label="Close" className="rounded-lg px-2 py-1 text-slate-400 hover:bg-slate-100">

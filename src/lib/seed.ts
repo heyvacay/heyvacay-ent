@@ -149,35 +149,35 @@ const bookings: Booking[] = [
     id: 'bk_1', type: 'flight', title: 'SFO → JFK', detail: 'United · Economy · round trip',
     travelerId: 'u_marcus', bookedById: 'u_dana', department: 'Sales',
     startDate: addDays(T, -18), endDate: addDays(T, -15),
-    marketPrice: 842, price: 716, savings: 126, pointsEarned: 153,
+    marketPrice: 842, price: 716, savings: 126, pointsEarned: 179,
     status: 'confirmed', createdAt: addDays(T, -26),
   },
   {
     id: 'bk_2', type: 'hotel', title: 'The Standard, New York', detail: '3 nights · King · refundable',
     travelerId: 'u_marcus', bookedById: 'u_dana', department: 'Sales',
     startDate: addDays(T, -18), endDate: addDays(T, -15),
-    marketPrice: 1290, price: 1096, savings: 194, pointsEarned: 261,
+    marketPrice: 1290, price: 1096, savings: 194, pointsEarned: 274,
     status: 'confirmed', createdAt: addDays(T, -26),
   },
   {
     id: 'bk_3', type: 'flight', title: 'SEA → AUS', detail: 'Alaska · Economy · round trip',
     travelerId: 'u_priya', bookedById: 'u_priya', department: 'Engineering',
     startDate: addDays(T, 9), endDate: addDays(T, 12),
-    marketPrice: 498, price: 423, savings: 75, pointsEarned: 101,
+    marketPrice: 498, price: 423, savings: 75, pointsEarned: 106,
     status: 'confirmed', createdAt: addDays(T, -4),
   },
   {
     id: 'bk_4', type: 'hotel', title: 'Hotel Van Zandt, Austin', detail: '3 nights · Queen · breakfast',
     travelerId: 'u_priya', bookedById: 'u_priya', department: 'Engineering',
     startDate: addDays(T, 9), endDate: addDays(T, 12),
-    marketPrice: 960, price: 816, savings: 144, pointsEarned: 207,
+    marketPrice: 960, price: 816, savings: 144, pointsEarned: 204,
     status: 'pending_approval', createdAt: addDays(T, -4),
   },
   {
     id: 'bk_5', type: 'flight', title: 'JFK → LHR', detail: 'Delta · Economy · round trip',
     travelerId: 'u_leo', bookedById: 'u_leo', department: 'Engineering',
     startDate: addDays(T, 24), endDate: addDays(T, 30),
-    marketPrice: 1180, price: 1003, savings: 177, pointsEarned: 226,
+    marketPrice: 1180, price: 1003, savings: 177, pointsEarned: 251,
     status: 'confirmed', createdAt: addDays(T, -2),
   },
 ];
@@ -191,11 +191,11 @@ const expenses: Expense[] = [
 ];
 
 const points: PointsEntry[] = [
-  { id: 'pt_1', userId: 'u_marcus', delta: 153, reason: 'Trip reward · SFO → JFK', bucket: 'self', bookingId: 'bk_1', createdAt: addDays(T, -26) },
-  { id: 'pt_2', userId: 'u_marcus', delta: 261, reason: 'Trip reward · The Standard', bucket: 'self', bookingId: 'bk_2', createdAt: addDays(T, -26) },
+  { id: 'pt_1', userId: 'u_marcus', delta: 179, reason: 'Flight · SFO → JFK', bucket: 'self', bookingId: 'bk_1', createdAt: addDays(T, -26) },
+  { id: 'pt_2', userId: 'u_marcus', delta: 274, reason: 'Hotel · The Standard, New York', bucket: 'self', bookingId: 'bk_2', createdAt: addDays(T, -26) },
   { id: 'pt_3', userId: 'u_dana', delta: 414, reason: 'Booker reward · Marcus NYC trip', bucket: 'booker', createdAt: addDays(T, -26) },
-  { id: 'pt_4', userId: 'u_priya', delta: 101, reason: 'Trip reward · SEA → AUS', bucket: 'self', bookingId: 'bk_3', createdAt: addDays(T, -4) },
-  { id: 'pt_5', userId: 'u_leo', delta: 226, reason: 'Trip reward · JFK → LHR', bucket: 'self', bookingId: 'bk_5', createdAt: addDays(T, -2) },
+  { id: 'pt_4', userId: 'u_priya', delta: 106, reason: 'Flight · SEA → AUS', bucket: 'self', bookingId: 'bk_3', createdAt: addDays(T, -4) },
+  { id: 'pt_5', userId: 'u_leo', delta: 251, reason: 'Flight · JFK → LHR', bucket: 'self', bookingId: 'bk_5', createdAt: addDays(T, -2) },
 ];
 
 /** Catalog of integrations shown in onboarding and the Integrations page. */

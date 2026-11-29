@@ -46,8 +46,8 @@ const SLIDES: Slide[] = [
   {
     section: 'Employee',
     title: 'In-policy first + savings points',
-    body: 'Results show in-policy stays first, color-coded blue (in policy), amber (needs approval), red (blocked). Points reward SAVINGS — the cheaper vs market, the more you earn.',
-    points: ['Blue / amber / red policy coding', 'Searched property highlighted', 'Points = savings, not spend'],
+    body: 'Results show in-policy stays first, color-coded blue (in policy), amber (needs approval), red (blocked). Every booking earns points — a quarter of a percentage point of trip spend.',
+    points: ['Blue / amber / red policy coding', 'Searched property highlighted', 'Points on every trip'],
     live: { label: 'Try a hotel search', href: '/app/book' },
   },
   {
@@ -73,7 +73,7 @@ const SLIDES: Slide[] = [
   {
     section: 'Employee',
     title: 'Preferences & rewards',
-    body: 'Travelers manage saved cards, passports, and notification preferences, and bank points on every dollar saved.',
+    body: 'Travelers manage saved cards, passports, and notification preferences, and earn points on every trip.',
     points: ['Saved cards + passports', 'Email/SMS preferences', 'Rewards ledger'],
     live: { label: 'Open preferences', href: '/app/preferences' },
   },

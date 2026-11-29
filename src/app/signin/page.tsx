@@ -223,8 +223,8 @@ export default function SignInPage() {
             Corporate travel &amp; expense, <span className="text-brand">free.</span>
           </h1>
           <p className="mt-3 max-w-sm text-sm text-slate-300">
-            Book flights and hotels in policy, keep spend on budget, and earn your team rewards for
-            every dollar saved.
+            Book flights and hotels in policy, keep spend on budget, and earn your team rewards on
+            every trip.
           </p>
         </div>
         <p className="text-xs text-slate-500">© 2026 HeyVacay, Inc.</p>

@@ -38,7 +38,7 @@ import type {
 } from './types';
 import { SEED } from './seed';
 import { autoBookOnApproval, type AutoBookResult } from './approvalBooking';
-import { uid, todayISO } from './format';
+import { uid, todayISO, money } from './format';
 import { rewardsFor } from './rewards';
 import {
   RIDE_PROVIDER_LABEL,
@@ -800,7 +800,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           if (nightly > Number(p.value))
             flags.push({
               policy: p,
-              message: `Nightly rate ~${Math.round(nightly)} is over the ${p.value} cap${p.city ? ` for ${p.city}` : ''}.`,
+              message: `Nightly rate ~${money(Math.round(nightly))} is over the ${money(Number(p.value))} cap${p.city ? ` for ${p.city}` : ''}.`,
             });
         }
         if (p.type === 'max_hotel_star' && opt.type === 'hotel' && opt.star && cityMatch(p)) {
@@ -814,7 +814,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           if (daysAhead < Number(p.value))
             flags.push({
               policy: p,
-              message: `Booked ${daysAhead} days ahead — policy asks for ${p.value}+.`,
+              message: `Booked ${daysAhead} day${daysAhead === 1 ? '' : 's'} ahead — policy asks for ${p.value}+ days.`,
             });
         }
         if (
@@ -1359,7 +1359,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             id: uid('pt'),
             userId: travelerId,
             delta: pointsEarned,
-            reason: `${opt.type === 'flight' ? 'Flight' : 'Hotel'} savings · ${opt.title}`,
+            reason: `${opt.type === 'flight' ? 'Flight' : 'Hotel'} · ${opt.title}`,
             bucket: 'self',
             bookingId: booking.id,
             createdAt: booking.createdAt,
@@ -1441,7 +1441,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             id: uid('pt'),
             userId: bk.travelerId,
             delta: bk.pointsEarned,
-            reason: `${bk.type === 'flight' ? 'Flight' : 'Hotel'} savings · ${bk.title}`,
+            reason: `${bk.type === 'flight' ? 'Flight' : bk.type === 'rideshare' ? 'Ride' : 'Hotel'} · ${bk.title}`,
             bucket: 'self' as const,
             bookingId: bk.id,
             createdAt: bk.createdAt,
@@ -1481,7 +1481,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
                 id: uid('pt'),
                 userId: bk.travelerId,
                 delta: bk.pointsEarned,
-                reason: `${bk.type === 'flight' ? 'Flight' : 'Hotel'} savings · ${bk.title}`,
+                reason: `${bk.type === 'flight' ? 'Flight' : bk.type === 'rideshare' ? 'Ride' : 'Hotel'} · ${bk.title}`,
                 bucket: 'self' as const,
                 bookingId: bk.id,
                 createdAt: bk.createdAt,
@@ -1948,7 +1948,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           id: uid('pt'),
           userId: bk.travelerId,
           delta: bk.pointsEarned,
-          reason: `${bk.type === 'flight' ? 'Flight' : 'Hotel'} savings · ${bk.title}`,
+          reason: `${bk.type === 'flight' ? 'Flight' : bk.type === 'rideshare' ? 'Ride' : 'Hotel'} · ${bk.title}`,
           bucket: 'self' as const,
           bookingId: bk.id,
           createdAt: bk.createdAt,

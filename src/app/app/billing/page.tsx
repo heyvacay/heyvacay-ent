@@ -6,6 +6,7 @@ import { useStore } from '@/lib/store';
 import { Badge, Button, Card, Field, Input, PageHeader, cn } from '@/components/app/ui';
 import { CompanyCardSetup } from '@/components/app/CompanyCardSetup';
 import { Check, Wallet, Shield } from '@/components/icons';
+import { shortDate } from '@/lib/format';
 import type { BillingMode, KycStatus, Net30Kyc, Net30KycFields } from '@/lib/types';
 
 const KYC_LABEL: Record<KycStatus, string> = {
@@ -47,7 +48,7 @@ function KycSummary({ kyc }: { kyc: Net30Kyc }) {
   return (
     <div className="rounded-xl border border-slate-200 p-3 dark:border-white/10">
       <p className="mb-2 text-xs font-semibold text-slate-600 dark:text-slate-300">
-        Submitted {kyc.submittedAt} by {kyc.ownerName}
+        Submitted {shortDate(kyc.submittedAt ?? '')} by {kyc.ownerName}
       </p>
       <dl className="grid gap-x-4 gap-y-1 sm:grid-cols-2">
         {rows.map(([k, v]) => (
@@ -269,7 +270,7 @@ export default function BillingPage() {
             ) : (
               <div className="space-y-3">
                 <div className="rounded-xl bg-brand/5 p-3 text-sm text-slate-600 dark:text-slate-300">
-                  KYC form sent to {kyc.ownerName} ({kyc.ownerEmail}) on {kyc.sentAt}. They can
+                  KYC form sent to {kyc.ownerName} ({kyc.ownerEmail}) on {shortDate(kyc.sentAt ?? '')}. They can
                   complete it from their login — or you can fill it on their behalf below to finish
                   setting the account up.
                 </div>

@@ -15,7 +15,7 @@ import { money, num, dateRange, daysUntil, todayISO } from '@/lib/format';
 import { BookingChat } from '@/components/app/BookingChat';
 import { CancelTripModal } from '@/components/app/CancelTripModal';
 import { CustomFieldsSummary } from '@/components/app/CheckoutFields';
-import { Plane, Receipt, Sparkles, MapPin, Calendar } from '@/components/icons';
+import { Receipt, Sparkles, Calendar, BookingTypeIcon } from '@/components/icons';
 import { downloadICS } from '@/lib/ics';
 import type { Booking } from '@/lib/types';
 
@@ -38,11 +38,7 @@ function TripCard({
   return (
     <Card className="flex flex-col gap-4 sm:flex-row sm:items-center">
       <span className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-slate-100 text-slate-500">
-        {b.type === 'flight' ? (
-          <Plane className="h-5 w-5" />
-        ) : (
-          <Receipt className="h-5 w-5" />
-        )}
+        <BookingTypeIcon type={b.type} className="h-5 w-5" />
       </span>
       <div className="min-w-0 flex-1">
         {travelerName && (
@@ -263,7 +259,7 @@ export default function TripsPage() {
                   .filter((b) => b.status !== 'cancelled')
                   .map((b) => ({
                     id: b.id,
-                    title: `${b.type === 'flight' ? '✈️' : '🏨'} ${b.title}`,
+                    title: `${b.type === 'flight' ? '✈️' : b.type === 'rideshare' ? '🚕' : '🏨'} ${b.title}`,
                     location: b.destination,
                     startDate: b.startDate,
                     endDate: b.endDate,
@@ -331,7 +327,7 @@ export default function TripsPage() {
       {mine.length === 0 ? (
         <EmptyState
           title="No trips found"
-          sub={viewingTeam ? 'No trips match this filter.' : 'Your booked flights and hotels will appear here.'}
+          sub={viewingTeam ? 'No trips match this filter.' : 'Your booked flights, hotels and rides will appear here.'}
         />
       ) : (
         <div className="space-y-8">
@@ -352,11 +348,7 @@ export default function TripsPage() {
                       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                         <div className="flex items-start gap-3">
                           <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-brand/15 text-brand-dark">
-                            {b.type === 'flight' ? (
-                              <Plane className="h-5 w-5" />
-                            ) : (
-                              <MapPin className="h-5 w-5" />
-                            )}
+                            <BookingTypeIcon type={b.type} className="h-5 w-5" />
                           </span>
                           <div className="min-w-0">
                             <p className="font-semibold text-slate-900">{b.title}</p>

@@ -91,7 +91,7 @@ export function WelcomeFlow({
     {
       selector: '[data-tour="nav-/app/rewards"]',
       title: 'Earn rewards',
-      body: 'Every dollar you save the company earns you points — soon redeemable for your own personal travel on heyvacay.co.',
+      body: 'Every trip you book earns you points — soon redeemable for your own personal travel on heyvacay.co.',
     },
   ];
 

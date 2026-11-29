@@ -11,7 +11,7 @@ import {
   StatCard,
 } from '@/components/app/ui';
 import { money, dateRange } from '@/lib/format';
-import { Plane, Receipt } from '@/components/icons';
+import { BookingTypeIcon } from '@/components/icons';
 import { CancelTripModal } from '@/components/app/CancelTripModal';
 import type { Booking, BookingStatus } from '@/lib/types';
 
@@ -124,11 +124,7 @@ export default function BookingsPage() {
           {rows.map((b) => (
             <Card key={b.id} className="flex flex-col gap-4 sm:flex-row sm:items-center">
               <span className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-slate-100 text-slate-500">
-                {b.type === 'flight' ? (
-                  <Plane className="h-5 w-5" />
-                ) : (
-                  <Receipt className="h-5 w-5" />
-                )}
+                <BookingTypeIcon type={b.type} className="h-5 w-5" />
               </span>
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-2">

@@ -25,7 +25,7 @@ import {
   toTitleCase,
   type UiRoom,
 } from '@/lib/hotelRooms';
-import { Plane, Receipt, Shield, Check, Gift, Wallet } from '@/components/icons';
+import { Shield, Check, Gift, Wallet, BookingTypeIcon } from '@/components/icons';
 
 /** Representative all-in total for a room (default bed/refund/meal). */
 function roomAllIn(room: UiRoom): { title: string; price: number; image?: string } | null {
@@ -111,7 +111,9 @@ export default function ApprovalDetail({ id }: { id: string }) {
       ? b.freeCancellation
         ? 'Free-cancellation rate — the price is held by the reservation. If you decline, it cancels at no cost before the deadline.'
         : 'Non-refundable rate — live supplier pricing cannot be held, so the fare is re-confirmed the moment you approve. If it has moved materially, the traveler is asked to re-confirm before it books.'
-      : 'Airfare is re-priced at ticketing — approve promptly to lock the quoted fare; a material change bounces back to the traveler.';
+      : b.type === 'rideshare'
+        ? 'Ride fares are estimates — the provider sets the final fare at dispatch. Approving books the ride under the company account.'
+        : 'Airfare is re-priced at ticketing — approve promptly to lock the quoted fare; a material change bounces back to the traveler.';
 
   const decide = async (kind: 'approved' | 'declined') => {
     const comment = note.trim() || undefined;
@@ -299,8 +301,8 @@ export default function ApprovalDetail({ id }: { id: string }) {
                 </p>
                 <p className="text-sm text-emerald-700">
                   {outcome?.status === 'booked'
-                    ? 'Payment settled on the company account. Points awarded for the savings.'
-                    : 'Points have been awarded for the savings.'}
+                    ? 'Payment settled on the company account. Points awarded to the traveler.'
+                    : 'Points have been awarded to the traveler.'}
                 </p>
               </div>
             )
@@ -340,11 +342,7 @@ export default function ApprovalDetail({ id }: { id: string }) {
           <Card>
             <div className="flex items-start gap-4">
               <span className="grid h-12 w-12 shrink-0 place-items-center rounded-xl bg-slate-100 text-slate-500">
-                {b.type === 'flight' ? (
-                  <Plane className="h-6 w-6" />
-                ) : (
-                  <Receipt className="h-6 w-6" />
-                )}
+                <BookingTypeIcon type={b.type} className="h-6 w-6" />
               </span>
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-2">

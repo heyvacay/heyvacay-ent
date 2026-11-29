@@ -45,6 +45,7 @@ export function shortDate(iso: string): string {
 }
 
 export function dateRange(a: string, b: string): string {
+  if (!b || a === b) return shortDate(a);
   const d1 = parseLocal(a);
   const d2 = parseLocal(b);
   const sameYear = d1.getFullYear() === d2.getFullYear();

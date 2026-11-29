@@ -10,6 +10,7 @@ import { isWorkEmail, workEmailError } from '@/lib/validate';
 import { money, num, todayISO } from '@/lib/format';
 import type { OnboardingProfile } from '@/lib/types';
 import { pushSignupToCrm } from '@/lib/crmBridge';
+import { POINTS_RATE } from '@/lib/rewards';
 import { SignupVerify } from '@/components/app/SignupVerify';
 import { TravelHistoryForm } from '@/components/app/TravelHistoryForm';
 import type { TravelHistory } from '@/lib/travelHistory';
@@ -676,7 +677,7 @@ export default function SignupPage() {
                 </p>
                 <p className="mt-1 text-sm text-slate-500">
                   ~15% below market on {money(form.annualSpend)} of travel — plus{' '}
-                  {num(Math.round(estimate * 1.5))} reward points for your team.
+                  {num(Math.round(form.annualSpend * POINTS_RATE * 100))} reward points for your team.
                 </p>
               </div>
 

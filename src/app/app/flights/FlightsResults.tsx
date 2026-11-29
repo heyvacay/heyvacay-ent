@@ -15,7 +15,7 @@ import {
   EmptyState,
   cn,
 } from '@/components/app/ui';
-import { money, num, dateRange } from '@/lib/format';
+import { money, num, dateRange, shortDate } from '@/lib/format';
 import { TravelerPicker } from '@/components/app/TravelerPicker';
 import { CheckoutFields, useCheckoutFields, missingRequired } from '@/components/app/CheckoutFields';
 import type { CheckoutField } from '@/lib/types';
@@ -383,8 +383,8 @@ export default function FlightsResults() {
           {origin} → {destination}
         </h1>
         <p className="text-sm text-slate-400">
-          {departDate}
-          {returnDate ? ` – ${returnDate}` : ''} · {cabin.replace('_', ' ')}
+          {returnDate ? dateRange(departDate, returnDate) : shortDate(departDate)} ·{' '}
+          <span className="capitalize">{cabin.replace('_', ' ')}</span>
           {!loading && results ? ` · ${results.length} fares` : ''}
         </p>
       </div>

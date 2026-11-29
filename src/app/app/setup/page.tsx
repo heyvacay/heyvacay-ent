@@ -55,7 +55,7 @@ export default function SetupPage() {
       desc: 'Confirm each admin can see their tools. Team admins manage their department; super admins control the whole company.',
       done: admins.some((u) => u.superAdmin),
       status: admins.some((u) => u.superAdmin)
-        ? `${admins.filter((u) => u.superAdmin).length} super admin, ${admins.filter((u) => !u.superAdmin).length} team admin`
+        ? (() => { const sa = admins.filter((u) => u.superAdmin).length; const ta = admins.length - sa; return `${sa} super admin${sa === 1 ? '' : 's'}, ${ta} team admin${ta === 1 ? '' : 's'}`; })()
         : 'No super admin set',
       href: '/app/people',
       cta: 'Review roles',

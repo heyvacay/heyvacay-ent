@@ -250,9 +250,9 @@ export default function Home() {
                       Dana earns
                     </p>
                     <p className="mt-1 font-display text-2xl font-extrabold text-white">
-                      <CountUp to={252} />
+                      <CountUp to={179} />
                     </p>
-                    <p className="text-xs text-brand">points · 2× savings</p>
+                    <p className="text-xs text-brand">points · ¼% back</p>
                   </div>
                 </div>
               </div>
@@ -268,7 +268,7 @@ export default function Home() {
             <div className="grid gap-4 sm:grid-cols-3">
               {[
                 {
-                  stat: '12–15%',
+                  stat: '15%',
                   label: 'Lower hotel rates',
                   desc: 'Typical savings vs. market on managed hotel stays — booked through HeyVacay inventory.',
                 },
@@ -394,7 +394,7 @@ export default function Home() {
               <p className="mx-auto mt-5 max-w-2xl text-base leading-relaxed text-muted sm:text-lg">
                 No subscription tiers. No per-seat fees. No feature gating. Every
                 company gets the entire platform — travel, expense, rewards,
-                admin controls, and Nova-grade support — at no cost. The more you
+                admin controls, and priority support — at no cost. The more you
                 save, the better it works.
               </p>
               <div className="mt-8 flex flex-wrap items-center justify-center gap-3">
@@ -564,7 +564,7 @@ export default function Home() {
                     <span className="text-gradient">travel arrangers</span>
                   </>
                 }
-                blurb="Manage travel for your execs, candidates, and teams from one place — and get rewarded for the savings you create for them."
+                blurb="Manage travel for your execs, candidates, and teams from one place — and earn points on every trip you book for them."
               />
             </Reveal>
             <div className="grid gap-4 sm:grid-cols-2">
@@ -572,7 +572,7 @@ export default function Home() {
                 { icon: <Users />, t: 'Unlimited traveler profiles', d: 'Names, DOBs, loyalty numbers, seat and meal prefs, passports.' },
                 { icon: <Plane />, t: 'Book up to 8 at once', d: 'Multi-traveler checkout in a single booking flow.' },
                 { icon: <Calendar />, t: 'Auto itinerary sync', d: 'Itineraries reach the traveler — email and calendar — not just you.' },
-                { icon: <Gift />, t: 'Booker rewards', d: 'Earn points on the savings from trips you book for others.' },
+                { icon: <Gift />, t: 'Booker rewards', d: 'Earn points on the trips you book for others.' },
               ].map((x) => (
                 <Reveal key={x.t}>
                   <FeatureCard icon={x.icon} title={x.t} desc={x.d} />
@@ -595,13 +595,13 @@ export default function Home() {
                   <span className="text-gradient">smarter</span>
                 </>
               }
-              blurb="A fully funded rewards program — the company pays nothing for it. Employees earn points on the savings they create, and points pool across their work and personal HeyVacay accounts."
+              blurb="A fully funded rewards program — the company pays nothing for it. Employees earn points on every trip they book, and points pool across their work and personal HeyVacay accounts."
             />
           </Reveal>
 
           <div className="mt-14 grid gap-5 lg:grid-cols-3">
             {[
-              { m: '1×', t: 'Base earn', d: 'Every booking that beats the market earns points on the savings.' },
+              { m: '1×', t: 'Base earn', d: 'Every booking earns points — a quarter of a percentage point of trip spend.' },
               { m: '2×', t: 'Bonus categories', d: 'Elevated earn on featured routes, properties, and booking windows.' },
               { m: '3×', t: 'Promos & referrals', d: 'Limited-time multipliers and referral bonuses — all configurable.' },
             ].map((x, i) => (

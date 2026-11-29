@@ -18,19 +18,19 @@ const REWARDS = [
     id: 'r_weekend',
     title: 'Weekend getaway credit',
     cost: 2000,
-    detail: '$200 toward any personal HeyVacay hotel stay.',
+    detail: '$20 toward any personal HeyVacay hotel stay.',
   },
   {
     id: 'r_flight',
     title: 'Personal flight credit',
     cost: 3500,
-    detail: '$350 toward a personal flight of your choice.',
+    detail: '$35 toward a personal flight of your choice.',
   },
   {
     id: 'r_upgrade',
-    title: 'Cabin upgrade',
+    title: 'Trip extras credit',
     cost: 1200,
-    detail: 'Bump to premium economy on your next personal trip.',
+    detail: '$12 toward seat selection or bags on a personal trip.',
   },
 ];
 
@@ -59,7 +59,7 @@ export default function RewardsPage() {
     <div>
       <PageHeader
         title="Rewards"
-        subtitle="You saved the company money — these points are your cut. Spend them on you."
+        subtitle="Points from every trip you book — yours to spend on personal travel."
       />
 
       <div className="mb-6 flex items-start gap-3 rounded-xl border border-brand/30 bg-brand/5 px-4 py-3 text-sm text-slate-700 dark:text-slate-200">
@@ -137,7 +137,7 @@ export default function RewardsPage() {
         Activity
       </h2>
       {ledger.length === 0 ? (
-        <EmptyState title="No points yet" sub="Book below market to start earning." />
+        <EmptyState title="No points yet" sub="Book a trip to start earning." />
       ) : (
         <Card pad={false}>
           <div className="divide-y divide-slate-100">
@@ -152,7 +152,7 @@ export default function RewardsPage() {
                   </p>
                   <p className="text-xs text-slate-400">
                     {shortDate(p.createdAt)}
-                    {p.bucket === 'booker' && ' · booker reward'}
+                    {p.bucket === 'booker' && !/booker reward/i.test(p.reason) && ' · booker reward'}
                   </p>
                 </div>
                 <span

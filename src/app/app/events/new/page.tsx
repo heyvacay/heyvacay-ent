@@ -972,7 +972,7 @@ export default function NewEventPage() {
               <div className="space-y-3 rounded-xl bg-slate-50 p-4 text-sm">
                 <Row icon={<Calendar className="h-4 w-4" />} k={name.trim() || 'Untitled event'} v={`${shortDate(start)}–${shortDate(end)}`} />
                 <Row icon={<MapPin className="h-4 w-4" />} k="City" v={city.trim() || '—'} />
-                <Row icon={<Users className="h-4 w-4" />} k="Attendees" v={`${attendeeIds.length} people`} />
+                <Row icon={<Users className="h-4 w-4" />} k="Attendees" v={`${attendeeIds.length} ${attendeeIds.length === 1 ? 'person' : 'people'}`} />
                 <Row
                   icon={<MapPin className="h-4 w-4" />}
                   k="Allowed hotels"

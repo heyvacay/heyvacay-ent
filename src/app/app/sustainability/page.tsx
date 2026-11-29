@@ -111,7 +111,7 @@ export default function SustainabilityPage() {
           value={`${tonnes(data.totalKg)} t`}
           sub="CO₂e, all travel"
         />
-        <StatCard label="From flights" value={`${tonnes(data.airKg)} t`} sub={`${data.flights} flights`} />
+        <StatCard label="From flights" value={`${tonnes(data.airKg)} t`} sub={`${data.flights} flight${data.flights === 1 ? '' : 's'}`} />
         <StatCard label="From hotels" value={`${tonnes(data.hotelKg)} t`} sub={`${data.nights} room-nights`} />
         <StatCard label="Offset to net-zero" value={`$${offsetCost.toLocaleString()}`} sub={`@ $${OFFSET_USD_PER_TONNE}/tonne`} />
       </div>
