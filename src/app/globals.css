@@ -202,8 +202,11 @@ img.hv-logo-light {
 .dark .border-slate-100 { border-color: #1c2740 !important; }
 .dark .border-slate-200 { border-color: #26334d !important; }
 .dark .border-slate-300 { border-color: #30405e !important; }
-.dark .divide-slate-50 > :not([hidden]) ~ :not([hidden]),
-.dark .divide-slate-100 > :not([hidden]) ~ :not([hidden]) { border-color: #1c2740 !important; }
+/* Tailwind v4 draws divide-* as a bottom border on every child but the last
+   (v3 used a top border on every child but the first), so cover all children. */
+.dark .divide-slate-50 > *,
+.dark .divide-slate-100 > *,
+.dark .divide-slate-200 > * { border-color: #1c2740 !important; }
 
 /* form controls */
 .dark input,
