@@ -12,6 +12,7 @@ import {
 } from '@/components/app/ui';
 import { money, pct, dateRange } from '@/lib/format';
 import { BookingTypeIcon } from '@/components/icons';
+import { BudgetGuardCard } from '@/components/app/AutoPolicies';
 
 export default function AdminDashboard() {
   const {
@@ -98,6 +99,8 @@ export default function AdminDashboard() {
           sub={`${state.users.length} people total`}
         />
       </div>
+
+      <BudgetGuardCard />
 
       <div className="mt-6 grid gap-6 lg:grid-cols-3">
         {/* budgets */}

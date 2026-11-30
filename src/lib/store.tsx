@@ -35,6 +35,9 @@ import type {
   TripPlan,
   User,
   LiveBookingContext,
+  AppNotification,
+  AutoPolicyMode,
+  AutoPolicyState,
 } from './types';
 import { SEED } from './seed';
 import { autoBookOnApproval, type AutoBookResult } from './approvalBooking';
@@ -49,8 +52,22 @@ import {
 import { sendEmail } from './email';
 import { computeDunning, invoicePeriodPaid, type DunningState } from './dunning';
 import { fetchWorkspace, pushWorkspace } from './workspaceSync';
+import {
+  approveRecommendation,
+  autoPolicyOf,
+  dismissRecommendation,
+  runGuard,
+  setMode as setAutoMode,
+  undoChange,
+  type OutgoingEmail,
+} from './autoPolicy';
 
 const STORAGE_KEY = 'hv_ent_demo_v2';
+
+/** Deliver the emails an auto-policy / budget-alert pass produced. */
+function sendAll(emails: OutgoingEmail[]): void {
+  for (const e of emails) sendEmail(e.template, e.to, e.data);
+}
 
 /**
  * Each company a rep enters gets its OWN persisted workspace, keyed by company
@@ -81,6 +98,8 @@ function mergeLoaded(s: AppState): AppState {
     billing: s.billing ?? SEED.billing,
     accountingMap: s.accountingMap ?? SEED.accountingMap,
     history: s.history ?? SEED.history,
+    // Seeded auto-policy demo content belongs to the demo company only.
+    autoPolicy: s.autoPolicy ?? (s.company?.id === SEED.company.id ? SEED.autoPolicy : undefined),
     company: {
       ...SEED.company,
       ...s.company,
@@ -196,6 +215,9 @@ function freshSeed(): AppState {
     points: [],
     tripPlans: [],
     budgets: [],
+    autoPolicy: undefined,
+    notifications: [],
+    budgetAlertsSent: {},
   };
 }
 
@@ -238,6 +260,9 @@ function seedAccount(ctx: { id?: string; name: string; domain: string }): AppSta
     // 6-month savings curve, or analytics would show spend/savings with zero
     // bookings. Reports derive the monthly series from real bookings anyway.
     history: [],
+    autoPolicy: undefined,
+    notifications: [],
+    budgetAlertsSent: {},
   };
 }
 
@@ -285,7 +310,9 @@ export interface StoreApi {
   dunning: DunningState;
   pointsBalance: (userId: string) => number;
 
-  evaluatePolicies: (opt: InventoryOption, startDate: string) => PolicyFlag[];
+  /** Travel-policy flags for an option. `department` (defaults to the active
+   *  user's) also applies that department's auto-policy rules. */
+  evaluatePolicies: (opt: InventoryOption, startDate: string, department?: string) => PolicyFlag[];
 
   inviteUser: (data: {
     name: string;
@@ -475,6 +502,21 @@ export interface StoreApi {
   markExpenseUnsynced: (id: string) => void;
   syncAllApproved: () => void;
   reset: () => void;
+
+  /** Auto policies (budget guard): mode, recommendations, change log, rules. */
+  autoPolicy: AutoPolicyState;
+  setAutoPolicyMode: (mode: AutoPolicyMode) => void;
+  /** Apply a pending recommendation (logged + emailed). */
+  approveAutoRecommendation: (id: string) => void;
+  dismissAutoRecommendation: (id: string) => void;
+  /** Restore a logged auto change to its previous values (records the undo). */
+  undoAutoChange: (logId: string) => void;
+  /** Fire budget alerts + run auto policies now (on load / after spend changes). */
+  runBudgetGuard: () => void;
+  /** In-app notifications for admins (budget alerts, auto-policy changes). */
+  notifications: AppNotification[];
+  /** Mark these notifications (or all, when omitted) as read. */
+  markNotificationsRead: (ids?: string[]) => void;
 }
 
 const Ctx = createContext<StoreApi | null>(null);
@@ -784,8 +826,11 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   );
 
   const evaluatePolicies = useCallback(
-    (opt: InventoryOption, startDate: string): PolicyFlag[] => {
+    (opt: InventoryOption, startDate: string, department?: string): PolicyFlag[] => {
       const flags: PolicyFlag[] = [];
+      // Department-scoped rules (auto policies) apply only to that department.
+      const dept = department ?? activeUser?.department;
+      const deptRules = (state.autoPolicy?.rules ?? []).filter((p) => p.department === dept);
       const daysAhead = Math.round(
         (new Date(startDate).getTime() - Date.now()) / 86400000
       );
@@ -794,13 +839,15 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         !p.city ||
         (opt.location ?? '').toLowerCase().includes(p.city.toLowerCase());
 
-      for (const p of state.policies.filter((x) => x.enabled)) {
+      for (const p of [...state.policies, ...deptRules].filter(
+        (x) => x.enabled && (!x.department || x.department === dept)
+      )) {
         if (p.type === 'max_nightly' && opt.type === 'hotel' && cityMatch(p)) {
           const nightly = opt.price / (opt.nights || 1);
           if (nightly > Number(p.value))
             flags.push({
               policy: p,
-              message: `Nightly rate ~${money(Math.round(nightly))} is over the ${money(Number(p.value))} cap${p.city ? ` for ${p.city}` : ''}.`,
+              message: `Nightly rate ~${money(Math.round(nightly))} is over the ${money(Number(p.value))} cap${p.city ? ` for ${p.city}` : ''}${p.department ? ` (${p.department} auto policy)` : ''}.`,
             });
         }
         if (p.type === 'max_hotel_star' && opt.type === 'hotel' && opt.star && cityMatch(p)) {
@@ -814,7 +861,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           if (daysAhead < Number(p.value))
             flags.push({
               policy: p,
-              message: `Booked ${daysAhead} day${daysAhead === 1 ? '' : 's'} ahead — policy asks for ${p.value}+ days.`,
+              message: `Booked ${daysAhead} day${daysAhead === 1 ? '' : 's'} ahead — policy asks for ${p.value}+ days${p.department ? ` (${p.department} auto policy)` : ''}.`,
             });
         }
         if (
@@ -853,7 +900,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       }
       return flags;
     },
-    [state.policies]
+    [state.policies, state.autoPolicy?.rules, activeUser?.department]
   );
 
   // Resolution order: per-employee override → per-department override →
@@ -1298,7 +1345,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       const guest = guestName?.trim() || undefined;
       // An event allow-listed stay is pre-cleared by an admin: skip the travel
       // policy entirely (no approval, no block) even if it's out of policy.
-      const flags = bypassPolicy ? [] : evaluatePolicies(opt, startDate);
+      const flags = bypassPolicy
+        ? []
+        : evaluatePolicies(opt, startDate, state.users.find((u) => u.id === travelerId)?.department);
       // Approval mode gates on top of the travel policy: pre-approval forces
       // every trip through a manager; event-scoped trips not tied to an event
       // also route for approval (the UI normally prevents that case).
@@ -2174,6 +2223,48 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     if (typeof window !== 'undefined') window.location.href = '/app';
   }, []);
 
+  // ---- Auto policies + budget alerts (engine in ./autoPolicy) ----
+  const spentRef = useRef(spentForScope);
+  spentRef.current = spentForScope;
+  const runBudgetGuard: StoreApi['runBudgetGuard'] = useCallback(() => {
+    // Called from a timer after render, so the ref holds the committed state.
+    const res = runGuard(stateRef.current, spentRef.current);
+    if (!res.changed) return;
+    setState(res.state);
+    sendAll(res.emails);
+  }, []);
+  const setAutoPolicyMode: StoreApi['setAutoPolicyMode'] = useCallback((mode) => {
+    setState((s) => setAutoMode(s, mode));
+  }, []);
+  const approveAutoRecommendation: StoreApi['approveAutoRecommendation'] = useCallback(
+    (id) => {
+      const res = approveRecommendation(stateRef.current, id, activeUser?.name ?? 'An admin');
+      setState(res.state);
+      sendAll(res.emails);
+    },
+    [activeUser?.name]
+  );
+  const dismissAutoRecommendation: StoreApi['dismissAutoRecommendation'] = useCallback((id) => {
+    setState((s) => dismissRecommendation(s, id));
+  }, []);
+  const undoAutoChange: StoreApi['undoAutoChange'] = useCallback(
+    (logId) => {
+      const by = activeUser?.name ?? 'An admin';
+      setState((s) => undoChange(s, logId, by));
+    },
+    [activeUser?.name]
+  );
+  const markNotificationsRead: StoreApi['markNotificationsRead'] = useCallback((ids) => {
+    setState((s) => {
+      const list = s.notifications ?? [];
+      if (!list.some((n) => !n.read && (!ids || ids.includes(n.id)))) return s;
+      return {
+        ...s,
+        notifications: list.map((n) => (!ids || ids.includes(n.id) ? { ...n, read: true } : n)),
+      };
+    });
+  }, []);
+
   const api: StoreApi = {
     state: effectiveState,
     activeUser,
@@ -2252,6 +2343,14 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     markExpenseUnsynced,
     syncAllApproved,
     reset,
+    autoPolicy: autoPolicyOf(state),
+    setAutoPolicyMode,
+    approveAutoRecommendation,
+    dismissAutoRecommendation,
+    undoAutoChange,
+    runBudgetGuard,
+    notifications: state.notifications ?? [],
+    markNotificationsRead,
   };
 
   if (!hydrated) {

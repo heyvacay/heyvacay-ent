@@ -80,6 +80,12 @@ interface SettingsRecord {
   integrations: AppState['integrations'];
   activeUserId: string;
   role: Role;
+  /** Auto policies: mode, recommendations, change log, department rules. */
+  autoPolicy?: AppState['autoPolicy'];
+  /** Admin in-app notifications (capped list). */
+  notifications?: AppState['notifications'];
+  /** Budget-alert dedupe record (threshold → sent at). */
+  budgetAlertsSent?: AppState['budgetAlertsSent'];
 }
 
 /* ------------------------------------------------------------------ */
@@ -156,6 +162,9 @@ function toRows(companyId: string, data: WorkspaceData): Row[] {
     integrations: state.integrations,
     activeUserId: state.activeUserId,
     role,
+    autoPolicy: state.autoPolicy,
+    notifications: state.notifications,
+    budgetAlertsSent: state.budgetAlertsSent,
   };
   rows.push({ pk: companyId, sk: SETTINGS_SK, data: settings } as Row);
   for (const field of COLLECTIONS) {
@@ -209,6 +218,9 @@ function fromRows(rows: Row[]): WorkspaceData | null {
     policyChangeRequests: collections.policyChangeRequests as PolicyChangeRequest[],
     tripPlans: collections.tripPlans as TripPlan[],
     activeUserId: settings.activeUserId,
+    autoPolicy: settings.autoPolicy,
+    notifications: settings.notifications,
+    budgetAlertsSent: settings.budgetAlertsSent,
   };
   return { state, role: settings.role || 'admin' };
 }

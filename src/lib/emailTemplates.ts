@@ -313,7 +313,97 @@ export function passwordResetEmail(d: {
   };
 }
 
+/** Escape admin-entered text (department names, reasons) for email HTML. */
+function esc(v: unknown): string {
+  return String(v ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+const ctaButton = (href: string, label: string) =>
+  `<a href="${href}" style="display:inline-block;margin-top:8px;background:${BRAND};color:${NAVY};font-weight:700;text-decoration:none;padding:10px 18px;border-radius:10px">${label}</a>`;
+
+/** A department (or the company) crossed a budget threshold or is pacing over. */
+export function budgetAlertEmail(d: {
+  name?: string;
+  company?: string;
+  title?: string;
+  message?: string;
+  label?: string;
+  kind?: 'pct80' | 'pct100' | 'pace';
+  spent?: number;
+  limit?: number;
+  projected?: number;
+  used?: number;
+}): { subject: string; html: string; text: string } {
+  const over = d.kind === 'pct100';
+  const usedPct = `${Math.round(Number(d.used ?? 0) * 100)}%`;
+  const body = `
+    <p style="font-size:15px;color:#334155">Hi ${esc(d.name || 'there')}, a budget at ${esc(d.company || 'your company')} needs your attention.</p>
+    <div style="margin:12px 0;padding:12px 14px;border-radius:12px;background:${over ? '#fef2f2' : '#fffbeb'};color:${over ? '#b91c1c' : '#b45309'};font-size:14px;font-weight:600">${esc(d.message)}</div>
+    ${kv([
+      ['Budget', esc(d.label)],
+      ['Annual limit', money(Number(d.limit ?? 0))],
+      ['Spent so far', `${money(Number(d.spent ?? 0))} (${usedPct})`],
+      ['Projected at this pace', money(Number(d.projected ?? 0))],
+    ])}
+    <p style="font-size:13px;color:#64748b">We email once per threshold each budget period. With Auto policies on, HeyVacay can also rebalance department budgets and tighten rules to keep you on track.</p>
+    ${ctaButton(`${APP_URL}/app/budgets`, 'Review budgets')}`;
+  return {
+    subject: `Budget alert: ${String(d.title ?? 'a budget needs attention')}`,
+    html: wrap(over ? 'Over budget' : 'Budget alert', body),
+    text: `${d.title ?? 'Budget alert'} — ${d.message ?? ''} Review budgets: ${APP_URL}/app/budgets`,
+  };
+}
+
+/** An auto-policy change was made (or is recommended) to keep spend on budget. */
+export function autoPolicyChangeEmail(d: {
+  name?: string;
+  company?: string;
+  mode?: 'applied' | 'recommended';
+  title?: string;
+  reason?: string;
+  changes?: { label: string; before: string; after: string }[];
+}): { subject: string; html: string; text: string } {
+  const applied = d.mode !== 'recommended';
+  const rows = (Array.isArray(d.changes) ? d.changes : [])
+    .map(
+      (c) =>
+        `<tr><td style="padding:8px 14px;color:#64748b;font-size:14px">${esc(c?.label)}</td><td style="padding:8px 14px;text-align:right;font-size:14px"><span style="color:#94a3b8;text-decoration:line-through">${esc(c?.before)}</span> &rarr; <b>${esc(c?.after)}</b></td></tr>`
+    )
+    .join('');
+  const href = applied
+    ? `${APP_URL}/app/policies#auto-policies`
+    : `${APP_URL}/app/dashboard#budget-guard`;
+  const body = `
+    <p style="font-size:15px;color:#334155">Hi ${esc(d.name || 'there')}, ${
+      applied
+        ? 'Auto policies made a change to keep your company inside its annual budget.'
+        : 'Auto policies recommends a change to keep your company inside its annual budget.'
+    }</p>
+    <div style="font-weight:700;font-size:16px;color:${NAVY};margin-top:8px">${esc(d.title)}</div>
+    <p style="font-size:14px;line-height:1.55;color:#475569">${esc(d.reason)}</p>
+    <table style="width:100%;border-collapse:collapse;margin:12px 0;background:#f8fafc;border-radius:12px">${rows}</table>
+    <p style="font-size:13px;color:#64748b">Your company annual budget is never changed by auto policies.${
+      applied ? ' Every change is in your change log, where you can undo it in one click.' : ''
+    }</p>
+    ${ctaButton(href, applied ? 'Review or undo' : 'Approve or dismiss')}`;
+  return {
+    subject: applied
+      ? `Auto policy applied: ${String(d.title ?? '')}`
+      : `Recommended: ${String(d.title ?? '')}`,
+    html: wrap(applied ? 'Auto policy change' : 'Recommended budget change', body),
+    text: `${applied ? 'Applied' : 'Recommended'}: ${d.title ?? ''}. ${d.reason ?? ''} ${
+      applied ? 'Review or undo' : 'Approve or dismiss'
+    }: ${href}`,
+  };
+}
+
 export const TEMPLATES = {
+  budgetAlert: budgetAlertEmail,
+  autoPolicyChange: autoPolicyChangeEmail,
   confirmation: confirmationEmail,
   approvalPending: approvalPendingEmail,
   approvalDecided: approvalDecidedEmail,

@@ -177,6 +177,9 @@ export interface Policy {
   tiers?: FlightCabinTier[];
   /** Optional city scope — the rule applies only to stays in this city. */
   city?: string;
+  /** Optional department scope — the rule applies only to travelers in this
+   *  department (used by auto policies' department rules). */
+  department?: string;
 }
 
 /**
@@ -706,4 +709,83 @@ export interface AppState {
   checkoutFields?: CheckoutField[];
   /** who is signed in for the demo */
   activeUserId: string;
+  /** Auto policies: mode, pending recommendations, change log and the
+   *  department-scoped rules the engine manages. */
+  autoPolicy?: AutoPolicyState;
+  /** In-app notifications for admins (budget alerts, auto-policy changes). */
+  notifications?: AppNotification[];
+  /** Budget alerts already sent, so a threshold alerts once per budget period.
+   *  Key `${budgetId}:${period}:${kind}` → ISO timestamp it was sent. */
+  budgetAlertsSent?: Record<string, string>;
+}
+
+/* ------------------------------------------------------------------ */
+/* Auto policies + budget alerts                                       */
+/* ------------------------------------------------------------------ */
+
+/** off = do nothing; recommend = propose, an admin approves each;
+ *  auto = apply immediately (logged, emailed, one-click undo). */
+export type AutoPolicyMode = 'off' | 'recommend' | 'auto';
+
+/** One reversible edit inside an auto-policy change (exact before → after). */
+export type AutoPolicyEdit =
+  | { type: 'budget'; dept: string; before: number; after: number }
+  | {
+      type: 'deptRule';
+      dept: string;
+      ruleId: string;
+      /** null = the rule didn't exist before / is removed after. */
+      before: Policy | null;
+      after: Policy | null;
+    }
+  | {
+      type: 'deptMode';
+      dept: string;
+      /** null = the department inherits the company default. */
+      before: BookingApprovalMode | null;
+      after: BookingApprovalMode | null;
+    };
+
+export interface AutoPolicyChange {
+  id: string;
+  /** Stable identity of what's being proposed, e.g. "tighten:Engineering". */
+  key: string;
+  kind: 'rebalance' | 'tighten' | 'relax';
+  dept: string;
+  title: string;
+  /** Human-readable why (spend, pace, what moves). */
+  reason: string;
+  edits: AutoPolicyEdit[];
+  createdAt: string;
+}
+
+export interface AutoPolicyLogEntry extends AutoPolicyChange {
+  appliedAt: string;
+  /** 'auto' when the engine applied it, else the approving admin's name. */
+  appliedBy: string;
+  undoneAt?: string;
+  undoneBy?: string;
+}
+
+export interface AutoPolicyState {
+  mode: AutoPolicyMode;
+  /** Pending proposals (recommend mode). Re-derived on every check. */
+  recommendations: AutoPolicyChange[];
+  /** Every applied change, newest first. */
+  log: AutoPolicyLogEntry[];
+  /** Department-scoped travel rules managed by auto policies. */
+  rules: Policy[];
+  /** Proposal key → ISO time it was dismissed/undone (suppressed for a while). */
+  dismissed?: Record<string, string>;
+}
+
+export interface AppNotification {
+  id: string;
+  kind: 'budget_alert' | 'auto_policy' | 'recommendation';
+  title: string;
+  body: string;
+  href?: string;
+  tone?: 'brand' | 'amber' | 'red';
+  createdAt: string;
+  read?: boolean;
 }

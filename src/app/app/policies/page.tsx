@@ -5,6 +5,7 @@ import { useStore } from '@/lib/store';
 import { Button, Card, Input, PageHeader, Select, cn } from '@/components/app/ui';
 import { CheckoutFieldsAdmin } from '@/components/app/CheckoutFieldsAdmin';
 import { CityPicker } from '@/components/app/CityPicker';
+import { AutoPoliciesCard } from '@/components/app/AutoPolicies';
 import { Plane, Receipt, Shield, Check, Calendar, Users, CarTaxi, Building } from '@/components/icons';
 import {
   RIDE_TIERS,
@@ -412,6 +413,8 @@ export default function PoliciesPage() {
           <Check className="h-4 w-4" /> Change to {requestedNote} sent for approval.
         </div>
       )}
+
+      <AutoPoliciesCard />
 
       {/* Access & visibility — who can see ALL company data */}
       <Card className="mb-6">
