@@ -53,9 +53,9 @@ const PRODUCTS: {
 }[] = [
   { key: 'flight', label: 'Flights', Icon: Plane },
   { key: 'hotel', label: 'Hotels', Icon: Building },
-  { key: 'package', label: 'Package', Icon: Luggage },
   { key: 'train', label: 'Trains', Icon: Train },
   { key: 'car', label: 'Cars', Icon: Car },
+  { key: 'package', label: 'Package', Icon: PackageTrip },
 ];
 import {
   Plane,
@@ -67,7 +67,7 @@ import {
   Sparkles,
   Calendar,
   ArrowRight,
-  Luggage,
+  PackageTrip,
 } from '@/components/icons';
 import type {
   BookingType,
