@@ -185,6 +185,11 @@ export default function CrmInvoicingPage() {
   const { companies, currentRep } = useCrm();
   const [query, setQuery] = useState('');
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  // ?company=<id> (e.g. from Nova's global search) preselects that account.
+  useEffect(() => {
+    const id = new URLSearchParams(window.location.search).get('company');
+    if (id) setSelectedId(id);
+  }, []);
   const [reviewNote, setReviewNote] = useState('');
   const [printing, setPrinting] = useState<Printable | null>(null);
   const [composing, setComposing] = useState(false);

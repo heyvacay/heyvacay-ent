@@ -34,7 +34,6 @@ import {
   Card,
   EmptyState,
   Field,
-  Input,
   Select,
   cn,
 } from '@/components/app/ui';
@@ -42,6 +41,19 @@ import { MoneyInput } from '@/components/app/MoneyInput';
 import { shortDate, money, todayISO } from '@/lib/format';
 import { hotelNeed } from '@/lib/hotelNeed';
 import { EventChat } from '@/components/app/EventChat';
+import {
+  DiningDateInput,
+  DiningTimeSelect,
+  DiningWhenError,
+  useDiningClock,
+} from '@/components/app/DiningWhenFields';
+import {
+  clampDiningWhen,
+  closestTime,
+  defaultDiningWhen,
+  diningWhenError,
+  nearestTimes,
+} from '@/lib/diningTime';
 import { HotelAllowPicker } from '@/components/app/HotelAllowPicker';
 import { sendEmail } from '@/lib/email';
 import { MapPin, Users, Check, Shield, Plane, Sparkles } from '@/components/icons';
@@ -133,7 +145,8 @@ export default function EventDetail({ id }: { id: string }) {
       });
       let bookTime = dn.time;
       if (avail && !avail.requestedAvailable) {
-        bookTime = avail.slots[0]?.time || dn.time;
+        // The open table nearest the requested time (never one already past).
+        bookTime = closestTime(nearestTimes(avail, dn.time, dn.date, 8), dn.time) || dn.time;
         setAvailNote(`Requested ${dn.time} wasn't available — booked the closest open time, ${bookTime}.`);
       }
       const r = await bookRestaurant({
@@ -877,8 +890,11 @@ function DinnerPanel({
   onVoteRestaurant: (rid: string) => void;
   onBook: () => void;
 }) {
-  const [date, setDate] = useState(defaultDate);
-  const [time, setTime] = useState('19:00');
+  const now = useDiningClock();
+  // Default to the night's 7pm, bumped to the next open slot if that's passed.
+  const [when, setWhen] = useState(() => clampDiningWhen(defaultDate, '19:00'));
+  const { date, time } = when;
+  const whenErr = diningWhenError(date, time, now);
   const [hours, setHours] = useState(2);
   // Restaurant whose full details (menu, reviews, experiences) the voter is
   // previewing before casting a vote. null = modal closed.
@@ -946,10 +962,21 @@ function DinnerPanel({
           </p>
           <div className="grid gap-4 sm:grid-cols-3">
             <Field label="Dinner date">
-              <Input type="date" value={date} onChange={(ev) => setDate(ev.target.value)} />
+              <DiningDateInput
+                value={date}
+                now={now}
+                invalid={!!whenErr}
+                onChange={(v) => v && setWhen(clampDiningWhen(v, time, now))}
+              />
             </Field>
             <Field label="Dinner time">
-              <Input type="time" value={time} onChange={(ev) => setTime(ev.target.value)} />
+              <DiningTimeSelect
+                date={date}
+                value={time}
+                now={now}
+                invalid={!!whenErr}
+                onChange={(t) => setWhen({ date, time: t })}
+              />
             </Field>
             <Field label="Voting closes in">
               <Select value={hours} onChange={(ev) => setHours(Number(ev.target.value))}>
@@ -961,9 +988,17 @@ function DinnerPanel({
               </Select>
             </Field>
           </div>
+          <DiningWhenError
+            className="mt-4"
+            message={whenErr}
+            fixLabel="Use the next open time"
+            onFix={() => setWhen(defaultDiningWhen(now, time, date))}
+          />
           <Button
             className="mt-4"
+            disabled={!!whenErr}
             onClick={() =>
+              !whenErr &&
               onStart(date, time, new Date(Date.now() + hours * 3600_000).toISOString())
             }
           >

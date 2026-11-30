@@ -1,7 +1,5 @@
 import { NextResponse } from 'next/server';
-import { OPENTABLE } from '@/lib/config.server';
-import { getAvailability as getLiveAvailability } from '@/lib/opentable.server';
-import { mockAvailability } from '@/lib/restaurants.mock';
+import { availabilityFor } from '@/lib/diningAvailability.server';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -10,10 +8,12 @@ export const dynamic = 'force-dynamic';
  * Single-search availability for one restaurant/date/time/party. Critically,
  * when the requested time is not available we still return nearby bookable
  * times with requestedAvailable:false, so the UI makes clear the requested
- * time is unavailable and offers the closest alternatives.
+ * time is unavailable and offers the closest alternatives (nearest first).
  *
  * Live path uses OpenTable's /v2/availability/{rid} (window around the request);
- * mock path mirrors the same shape.
+ * mock path mirrors the same shape. Answers are cached briefly server-side
+ * (see diningAvailability.server.ts). For many restaurants at once, use
+ * /api/restaurants/availability/batch, which streams results as they land.
  */
 export async function POST(req: Request) {
   let body: Record<string, unknown> = {};
@@ -30,19 +30,5 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: 'restaurantId and date are required.' }, { status: 400 });
   }
 
-  if (OPENTABLE.live) {
-    try {
-      const live = await getLiveAvailability({ restaurantId, date, time, partySize });
-      if (live) {
-        return NextResponse.json({ ...live, source: 'opentable' });
-      }
-    } catch {
-      /* fall through to mock */
-    }
-  }
-
-  return NextResponse.json({
-    ...mockAvailability(restaurantId, date, time, partySize),
-    source: OPENTABLE.live ? 'opentable_fallback' : 'mock',
-  });
+  return NextResponse.json(await availabilityFor({ restaurantId, date, time, partySize }));
 }

@@ -1,11 +1,12 @@
 'use client';
 
-import { Suspense, useCallback, useEffect, useState } from 'react';
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useStore } from '@/lib/store';
 import {
-  searchRestaurants,
+  searchRestaurantsDetailed,
+  streamAvailability,
   getAvailability,
   bookRestaurant,
   getRestaurantDetails,
@@ -21,6 +22,26 @@ import { DiningSearchBox } from '@/components/app/DiningSearchBox';
 import { shortDate, todayISO, time12h } from '@/lib/format';
 import { Check, Shield, MapPin, Sparkles } from '@/components/icons';
 import { HvLoader } from '@/components/HvLoader';
+import {
+  DiningDateInput,
+  DiningTimeSelect,
+  DiningWhenError,
+  useDiningClock,
+} from '@/components/app/DiningWhenFields';
+import {
+  clampDiningWhen,
+  closestTime,
+  defaultDiningWhen,
+  diningWhenError,
+  nearestTimes,
+  offsetLabel,
+} from '@/lib/diningTime';
+import { ResultsSkeleton } from './ResultsSkeleton';
+
+/** Result cards shown per page (more on "Show more"). */
+const PAGE_SIZE = 24;
+/** Extra cards beyond the visible page whose availability we fetch ahead. */
+const PREFETCH_AHEAD = 12;
 
 const to12h = time12h;
 
@@ -86,8 +107,13 @@ function ResultsInner() {
     fetch('/api/restaurants/warm').catch(() => {});
   }, []);
 
+  const now = useDiningClock();
+  const whenErr = diningWhenError(date, time, now);
+
   const [results, setResults] = useState<Restaurant[] | null>(null);
   const [loading, setLoading] = useState(true);
+  // The server's directory cache was still warming: more results are coming.
+  const [partial, setPartial] = useState(false);
   const [selected, setSelected] = useState<Restaurant | null>(null);
   const [preselectTime, setPreselectTime] = useState<string | null>(null);
   const [detailOf, setDetailOf] = useState<Restaurant | null>(null);
@@ -107,12 +133,32 @@ function ResultsInner() {
       return;
     }
     let live = true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
     setLoading(true);
-    searchRestaurants(cityQuery, genre || undefined, nameParam || undefined, { lat, lng })
-      .then((r) => live && setResults(r))
-      .finally(() => live && setLoading(false));
+    setPartial(false);
+    // Usually instant: the Dining page started this exact search when the city
+    // was picked / "Find tables" was clicked. On a cold server cache we get a
+    // first batch flagged partial — show it, then re-ask for the rest.
+    const run = (attempt: number) => {
+      searchRestaurantsDetailed(cityQuery, genre || undefined, nameParam || undefined, { lat, lng }, {
+        fresh: attempt > 0,
+      })
+        .then((r) => {
+          if (!live) return;
+          setResults((prev) => (attempt > 0 && r.restaurants.length === 0 && prev ? prev : r.restaurants));
+          const more = r.partial && attempt < 6;
+          setPartial(more);
+          if (more) timer = setTimeout(() => run(attempt + 1), 1500);
+        })
+        .catch(() => {
+          if (live && attempt === 0) setResults([]);
+        })
+        .finally(() => live && setLoading(false));
+    };
+    run(0);
     return () => {
       live = false;
+      if (timer) clearTimeout(timer);
     };
   }, [cityQuery, genre, nameParam, lat, lng]);
 
@@ -141,6 +187,31 @@ function ResultsInner() {
     [city, date, time, party, genre, lat, lng, nameParam, router]
   );
 
+  // ---- Availability: fetched for the visible cards (plus a few ahead) in one
+  // streamed request, filled in card by card as each answer lands.
+  const availQuery = `${date}|${time}|${party}`;
+  const [availState, setAvailState] = useState<{ q: string; map: Record<string, Availability | null> }>(
+    { q: availQuery, map: {} }
+  );
+  const availMap = availState.q === availQuery ? availState.map : {};
+  const requestedRef = useRef<{ q: string; ids: Set<string>; aborts: (() => void)[] }>({
+    q: availQuery,
+    ids: new Set(),
+    aborts: [],
+  });
+  const [limit, setLimit] = useState(PAGE_SIZE);
+  useEffect(() => setLimit(PAGE_SIZE), [cityQuery, genre, nameParam]);
+
+  // Abort in-flight availability when the search changes or we leave.
+  useEffect(() => {
+    const req = requestedRef.current;
+    return () => {
+      req.aborts.forEach((a) => a());
+      req.aborts = [];
+      req.ids = new Set();
+    };
+  }, [availQuery]);
+
   const shown = (() => {
     if (!results) return [];
     const q = nameQuery.trim().toLowerCase();
@@ -157,6 +228,43 @@ function ResultsInner() {
           : b.priceBand - a.priceBand
     );
   })();
+
+  // Browsing a city hides places known to have no tables near the time; a
+  // specific-restaurant search always shows it (and says so).
+  const hasTables = (r: Restaurant) =>
+    nearestTimes(availMap[r.id], time, date, 1, now).length > 0;
+  const bookable = nameParam ? shown : shown.filter((r) => !(r.id in availMap) || hasTables(r));
+  const visible = bookable.slice(0, limit);
+  const wantIds = useMemo(
+    () => (whenErr ? [] : bookable.slice(0, limit + PREFETCH_AHEAD).map((r) => r.id)),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [whenErr, limit, bookable.map((r) => r.id).join(',')]
+  );
+  // Visible cards still waiting on their availability answer.
+  const pendingCount = visible.filter((r) => !(r.id in availMap)).length;
+
+  useEffect(() => {
+    const req = requestedRef.current;
+    if (req.q !== availQuery) {
+      req.q = availQuery;
+      req.ids = new Set();
+    }
+    const need = wantIds.filter((id) => !req.ids.has(id));
+    if (!need.length) return;
+    need.forEach((id) => req.ids.add(id));
+    const q = availQuery;
+    // Visible cards first (the stream answers in completion order anyway).
+    for (let i = 0; i < need.length; i += 48) {
+      req.aborts.push(
+        streamAvailability(need.slice(i, i + 48), { date, time, partySize: party }, (id, a) =>
+          setAvailState((st) => {
+            const base = st.q === q ? st.map : {};
+            return { q, map: { ...base, [id]: a } };
+          })
+        )
+      );
+    }
+  }, [wantIds, availQuery, date, time, party]);
 
   return (
     <div>
@@ -209,10 +317,24 @@ function ResultsInner() {
             </Select>
           </Field>
           <Field label="Date">
-            <Input type="date" value={date} onChange={(e) => pushSearch({ date: e.target.value })} />
+            <DiningDateInput
+              value={date}
+              now={now}
+              invalid={!!whenErr}
+              onChange={(d) => {
+                if (!d) return;
+                pushSearch(clampDiningWhen(d, time, now));
+              }}
+            />
           </Field>
           <Field label="Time">
-            <Input type="time" value={time} onChange={(e) => pushSearch({ time: e.target.value })} />
+            <DiningTimeSelect
+              date={date}
+              value={time}
+              now={now}
+              invalid={!!whenErr}
+              onChange={(t) => pushSearch({ time: t })}
+            />
           </Field>
           <Field label="Guests">
             <Input
@@ -224,13 +346,25 @@ function ResultsInner() {
         </div>
       </div>
 
-      {loading && <HvLoader className="py-16" />}
+      {whenErr && (
+        <DiningWhenError
+          className="mb-5"
+          message={whenErr}
+          fixLabel={(() => {
+            const next = defaultDiningWhen(now, time);
+            return `Search ${next.date === date ? '' : shortDate(next.date) + ' at '}${to12h(next.time)} instead`;
+          })()}
+          onFix={() => pushSearch(defaultDiningWhen(now, time))}
+        />
+      )}
 
-      {!loading && results && results.length === 0 && (
+      {!whenErr && loading && !results?.length && <ResultsSkeleton />}
+
+      {!whenErr && !loading && results && results.length === 0 && (
         <EmptyState title="No restaurants found" sub="Try a different city or cuisine." />
       )}
 
-      {!loading && results && results.length > 0 && (
+      {!whenErr && results && results.length > 0 && (
         <>
         {/* filter / sort / search bar */}
         <div className="mb-4 flex flex-wrap items-center gap-2 rounded-xl border border-slate-200 bg-white p-2 shadow-sm dark:border-white/10 dark:bg-white/5">
@@ -274,24 +408,39 @@ function ResultsInner() {
           </select>
         </div>
 
-        <div className="mb-3 flex items-center justify-between">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <h3 className="font-display text-lg font-bold text-slate-900 dark:text-white">
-            {shown.length} restaurant{shown.length === 1 ? '' : 's'}{' '}
+            {bookable.length} restaurant{bookable.length === 1 ? '' : 's'}{' '}
             <span className="font-normal text-slate-400">in {city}</span>
           </h3>
+          {(partial || pendingCount > 0) && (
+            <span className="inline-flex items-center gap-2 text-xs font-medium text-slate-400">
+              <span className="h-3 w-3 animate-spin rounded-full border-2 border-slate-300 border-t-brand" />
+              {partial ? 'Finding more restaurants…' : `Checking tables near ${to12h(time)}…`}
+            </span>
+          )}
         </div>
-        {shown.length === 0 ? (
-          <EmptyState title="No matches" sub="Loosen the filters or search a different name." />
+        {bookable.length === 0 ? (
+          shown.length > 0 && pendingCount === 0 ? (
+            <EmptyState
+              title={`No tables near ${to12h(time)}`}
+              sub="Every restaurant here is booked around that time — try another time or date."
+            />
+          ) : (
+            <EmptyState title="No matches" sub="Loosen the filters or search a different name." />
+          )
         ) : (
+        <>
         <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
-          {shown.map((r) => (
+          {visible.map((r) => (
             <ResultCard
               key={r.id}
               r={r}
               date={date}
               time={time}
-              party={party}
-              nameSearch={!!nameParam}
+              now={now}
+              avail={availMap[r.id]}
+              loading={!(r.id in availMap)}
               onDetails={() => setDetailOf(r)}
               onReserve={(t) => {
                 setPreselectTime(t ?? null);
@@ -300,6 +449,14 @@ function ResultsInner() {
             />
           ))}
         </div>
+        {bookable.length > visible.length && (
+          <div className="mt-6 flex justify-center">
+            <Button variant="outline" onClick={() => setLimit((n) => n + PAGE_SIZE)}>
+              Show more restaurants ({bookable.length - visible.length} more)
+            </Button>
+          </div>
+        )}
+        </>
         )}
         </>
       )}
@@ -321,6 +478,7 @@ function ResultsInner() {
           restaurant={selected}
           date={date}
           time={preselectTime ?? time}
+          requestedTime={time}
           party={party}
           city={city}
           userId={activeUser.id}
@@ -349,7 +507,7 @@ function ResultsInner() {
 
 export default function ResultsPage() {
   return (
-    <Suspense fallback={<HvLoader className="py-16" />}>
+    <Suspense fallback={<ResultsSkeleton withBar />}>
       <ResultsInner />
     </Suspense>
   );
@@ -361,60 +519,34 @@ function money2(n?: number): string {
 }
 
 /**
- * A single restaurant result. Fetches live availability for the searched
- * date/party and shows real bookable time chips before the traveler clicks
- * Reserve. Availability governs visibility:
- *  - Browsing a city: a restaurant with NO availability for the date is hidden
- *    (don't show places that can't be booked).
- *  - Searching a specific restaurant by name: it is always shown, and if it has
- *    no availability it says so in red (the traveler asked for this exact place).
+ * A single restaurant result. Availability is fetched by the parent (one
+ * streamed request for the whole visible grid) and passed in, so the card
+ * renders instantly and its time chips fill in as soon as its answer lands.
+ * Chips are the bookable times NEAREST the requested time (never past times),
+ * with the closest one highlighted.
  */
 function ResultCard({
   r,
   date,
   time,
-  party,
-  nameSearch,
+  now,
+  avail,
+  loading,
   onDetails,
   onReserve,
 }: {
   r: Restaurant;
   date: string;
   time: string;
-  party: number;
-  nameSearch: boolean;
+  now: Date;
+  avail: Availability | null | undefined;
+  loading: boolean;
   onDetails: () => void;
   onReserve: (time?: string) => void;
 }) {
-  const [avail, setAvail] = useState<Availability | null>(null);
-  const [loading, setLoading] = useState(true);
-
-  useEffect(() => {
-    let live = true;
-    setLoading(true);
-    getAvailability({ restaurantId: r.id, date, time, partySize: party })
-      .then((a) => live && setAvail(a))
-      .finally(() => live && setLoading(false));
-    return () => {
-      live = false;
-    };
-  }, [r.id, date, time, party]);
-
-  const slots: string[] = (() => {
-    if (!avail) return [];
-    const raw = avail.requestedAvailable
-      ? [{ time, available: true }, ...(avail.slots ?? [])]
-      : avail.slots ?? [];
-    const out: string[] = [];
-    for (const s of raw) {
-      if (s.available && !out.includes(s.time)) out.push(s.time);
-      if (out.length >= 5) break;
-    }
-    return out;
-  })();
-
-  // Browse mode: once we know it has no tables for the date, drop it entirely.
-  if (!loading && !nameSearch && slots.length === 0) return null;
+  // Four chips fit one row on every card width.
+  const slots = nearestTimes(avail, time, date, 4, now);
+  const best = closestTime(slots, time);
 
   return (
     <div className="group flex flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm transition hover:-translate-y-0.5 hover:shadow-md">
@@ -445,18 +577,34 @@ function ResultCard({
 
         {/* availability */}
         {loading ? (
-          <p className="mt-3 text-xs text-slate-400">Checking tables near {to12h(time)}…</p>
+          <div className="mt-3" aria-label={`Checking tables near ${to12h(time)}`}>
+            <p className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-slate-300">
+              Checking tables…
+            </p>
+            <div className="flex gap-1.5">
+              {[0, 1, 2, 3].map((i) => (
+                <span key={i} className="h-6 w-16 animate-pulse rounded-lg bg-slate-100 dark:bg-white/10" />
+              ))}
+            </div>
+          </div>
         ) : slots.length > 0 ? (
           <div className="mt-3">
             <p className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-slate-400">
-              Available {date === todayISO() ? 'today' : ''}
+              {best === time ? `${to12h(time)} is open` : `Nearest to ${to12h(time)}`}
+              {date === todayISO() ? ' · today' : ''}
             </p>
             <div className="flex flex-wrap gap-1.5">
               {slots.map((t) => (
                 <button
                   key={t}
                   onClick={() => onReserve(t)}
-                  className="rounded-lg border border-brand/40 bg-brand/5 px-2.5 py-1 text-xs font-semibold text-brand-dark transition hover:bg-brand hover:text-navy"
+                  title={offsetLabel(t, time)}
+                  className={cn(
+                    'rounded-lg border px-2.5 py-1 text-xs font-semibold transition',
+                    t === best
+                      ? 'border-brand bg-brand text-navy-deep shadow-sm hover:brightness-95'
+                      : 'border-brand/40 bg-brand/5 text-brand-dark hover:bg-brand hover:text-navy'
+                  )}
                 >
                   {to12h(t)}
                 </button>
@@ -473,7 +621,7 @@ function ResultCard({
           <Button size="sm" variant="outline" className="flex-1" onClick={onDetails}>
             Details &amp; menu
           </Button>
-          <Button size="sm" className="flex-1" onClick={() => onReserve(undefined)} disabled={!loading && slots.length === 0}>
+          <Button size="sm" className="flex-1" onClick={() => onReserve(best ?? undefined)} disabled={!loading && slots.length === 0}>
             Reserve
           </Button>
         </div>
@@ -693,6 +841,7 @@ function BookingModal({
   restaurant,
   date,
   time,
+  requestedTime,
   party,
   city,
   userId,
@@ -705,7 +854,10 @@ function BookingModal({
 }: {
   restaurant: Restaurant;
   date: string;
+  /** Time to preselect (a chip the traveler clicked, else the search time). */
   time: string;
+  /** The search's requested time, when it differs from `time`. */
+  requestedTime?: string;
   party: number;
   city: string;
   userId: string;
@@ -716,9 +868,12 @@ function BookingModal({
   onBooked: (r: DiningReservation) => void;
   onClose: () => void;
 }) {
+  const now = useDiningClock();
   const [avail, setAvail] = useState<Availability | null>(null);
   const [loading, setLoading] = useState(true);
   const [chosenTime, setChosenTime] = useState(time);
+  // The search's requested time (the card chip the traveler clicked may differ).
+  const searchTime = requestedTime ?? time;
   const [booking, setBooking] = useState(false);
   const [done, setDone] = useState<ReservationResult | null>(null);
   const [email, setEmail] = useState(guestEmail ?? '');
@@ -730,20 +885,24 @@ function BookingModal({
     /\S+@\S+\.\S+/.test(email) &&
     phone.replace(/\D/g, '').length >= 10;
 
-  // Load availability on open.
+  // Load availability on open — normally instant, reusing what the result card
+  // already fetched for the same search.
   useEffect(() => {
     let live = true;
-    getAvailability({ restaurantId: restaurant.id, date, time, partySize: party })
+    const args = { restaurantId: restaurant.id, date, time: searchTime, partySize: party };
+    getAvailability(args)
+      .then((a) => a ?? getAvailability(args))
       .then((a) => {
         if (!live) return;
         setAvail(a);
-        if (a && !a.requestedAvailable && a.slots[0]) setChosenTime(a.slots[0].time);
+        const open = nearestTimes(a, searchTime, date, 8);
+        if (!open.includes(time)) setChosenTime(closestTime(open, searchTime) ?? time);
       })
       .finally(() => live && setLoading(false));
     return () => {
       live = false;
     };
-  }, [restaurant.id, date, time, party]);
+  }, [restaurant.id, date, time, searchTime, party]);
 
   const book = async () => {
     setBooking(true);
@@ -862,26 +1021,27 @@ function BookingModal({
                 </span>
               </div>
               {(() => {
-                const times = avail?.requestedAvailable
-                  ? [{ time, available: true }, ...(avail?.slots ?? [])]
-                  : avail?.slots ?? [];
-                const none = !avail || (avail.slots.length === 0 && !avail.requestedAvailable);
+                const times = nearestTimes(avail, searchTime, date, 8, now);
+                const reqOpen = times.includes(searchTime);
+                const best = closestTime(times, searchTime);
+                const none = times.length === 0;
                 return (
                   <>
-                    {avail?.requestedAvailable ? (
+                    {reqOpen ? (
                       <p className="mb-3 inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-3 py-1 text-sm font-semibold text-emerald-700">
-                        <Check className="h-4 w-4" /> {to12h(time)} is available
+                        <Check className="h-4 w-4" /> {to12h(searchTime)} is available
                       </p>
                     ) : !none ? (
                       <p className="mb-3 text-sm text-slate-500">
-                        <span className="font-semibold text-slate-700">{to12h(time)}</span> is booked — here are the
-                        closest open tables.
+                        <span className="font-semibold text-slate-700">{to12h(searchTime)}</span> is booked — the
+                        closest open table is <span className="font-semibold text-slate-700">{to12h(best!)}</span>{' '}
+                        ({offsetLabel(best!, searchTime)}).
                       </p>
                     ) : null}
 
                     <div className="mb-2 flex items-center justify-between">
                       <p className="text-xs font-semibold uppercase tracking-wide text-slate-400">
-                        {avail?.requestedAvailable ? 'Pick a time' : 'Nearest available'}
+                        {reqOpen ? 'Pick a time' : 'Nearest available'}
                       </p>
                       <p className="text-xs text-slate-400">
                         {shortDate(date)} · {party} {party === 1 ? 'guest' : 'guests'}
@@ -889,17 +1049,19 @@ function BookingModal({
                     </div>
                     {none ? (
                       <div className="rounded-xl border border-dashed border-slate-200 p-4 text-center text-sm text-slate-400">
-                        No tables near {to12h(time)}. Try another time or date.
+                        No tables near {to12h(searchTime)}. Try another time or date.
                       </div>
                     ) : (
                       <div className="grid grid-cols-3 gap-2 sm:grid-cols-4">
-                        {times.map((s) => {
-                          const isReq = s.time === time;
-                          const isSel = chosenTime === s.time;
+                        {times.map((t) => {
+                          const isReq = t === searchTime;
+                          const isBest = !reqOpen && t === best;
+                          const isSel = chosenTime === t;
                           return (
                             <button
-                              key={s.time}
-                              onClick={() => setChosenTime(s.time)}
+                              key={t}
+                              title={offsetLabel(t, searchTime)}
+                              onClick={() => setChosenTime(t)}
                               className={cn(
                                 'relative rounded-xl border px-2 py-2.5 text-sm font-semibold transition',
                                 isSel
@@ -907,10 +1069,10 @@ function BookingModal({
                                   : 'border-slate-200 bg-white text-slate-700 hover:border-brand/50 hover:bg-brand/5 dark:border-white/10 dark:bg-white/5 dark:text-slate-200'
                               )}
                             >
-                              {to12h(s.time)}
-                              {isReq && !isSel && (
-                                <span className="absolute -top-1.5 left-1/2 -translate-x-1/2 rounded-full bg-emerald-500 px-1.5 text-[10px] font-bold text-white">
-                                  yours
+                              {to12h(t)}
+                              {(isReq || isBest) && !isSel && (
+                                <span className="absolute -top-1.5 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full bg-emerald-500 px-1.5 text-[10px] font-bold text-white">
+                                  {isReq ? 'yours' : 'closest'}
                                 </span>
                               )}
                             </button>
@@ -973,9 +1135,14 @@ function BookingModal({
               <Button
                 className="mt-4 w-full"
                 onClick={book}
-                disabled={booking || !chosenTime || !contactOk}
+                disabled={
+                  booking ||
+                  !chosenTime ||
+                  !contactOk ||
+                  !nearestTimes(avail, searchTime, date, 8, now).includes(chosenTime)
+                }
               >
-                {booking ? 'Booking…' : `Book ${chosenTime}`}
+                {booking ? 'Booking…' : `Book ${to12h(chosenTime)}`}
               </Button>
               {!contactOk && (
                 <p className="mt-1 text-center text-[11px] text-slate-400">

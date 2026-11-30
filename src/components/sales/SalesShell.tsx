@@ -14,6 +14,14 @@ import {
   Wallet,
 } from '@/components/icons';
 import { useCrm } from '@/lib/crmStore';
+import {
+  groupHits,
+  hasWorkspace,
+  searchNova,
+  useCompanyWorkspaces,
+  type NovaHit,
+  type NovaHitKind,
+} from '@/lib/novaDirectory';
 import { Logo } from '@/components/app/Logo';
 
 const NAV = [
@@ -27,24 +35,31 @@ const NAV = [
   { href: '/sales/team', label: 'Team', icon: Users },
 ];
 
-type SearchHit = {
-  id: string;
-  companyId: string;
-  kind: 'Company' | 'Contact' | 'Deal';
-  title: string;
-  subtitle: string;
+const KIND_LABEL: Record<NovaHitKind, string> = {
+  account: 'Account',
+  user: 'User',
+  contact: 'Contact',
+  deal: 'Deal',
+  invoice: 'Invoice',
 };
 
-/** Salesforce-style global search: jump to any company, contact or deal from
- *  anywhere in Nova. ⌘K / Ctrl+K focuses it. */
+/** Salesforce-style global search: jump to any company, user, contact, deal or
+ *  invoice from anywhere in Nova — by name, email, account number
+ *  (ENT2026-11959190, with or without prefix/dashes) or user number (#11951582,
+ *  with or without #). ⌘K / Ctrl+K focuses it. */
 function GlobalSearch() {
   const router = useRouter();
   const { companies } = useCrm();
   const [q, setQ] = useState('');
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(0);
+  // Customer workspaces (for users + invoices) load the first time search is used.
+  const [armed, setArmed] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const boxRef = useRef<HTMLDivElement>(null);
+
+  const wsIds = useMemo(() => companies.filter(hasWorkspace).map((c) => c.id), [companies]);
+  const { workspaces, loading: wsLoading } = useCompanyWorkspaces(wsIds, armed);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -52,6 +67,7 @@ function GlobalSearch() {
         e.preventDefault();
         inputRef.current?.focus();
         setOpen(true);
+        setArmed(true);
       }
       if (e.key === 'Escape') setOpen(false);
     };
@@ -67,66 +83,25 @@ function GlobalSearch() {
     return () => window.removeEventListener('mousedown', onClick);
   }, []);
 
-  const hits = useMemo<SearchHit[]>(() => {
-    const term = q.trim().toLowerCase();
-    if (!term) return [];
-    const out: SearchHit[] = [];
-    for (const c of companies) {
-      if (
-        c.name.toLowerCase().includes(term) ||
-        c.domain.toLowerCase().includes(term) ||
-        (c.industry ?? '').toLowerCase().includes(term) ||
-        (c.hq ?? '').toLowerCase().includes(term)
-      ) {
-        out.push({
-          id: `co-${c.id}`,
-          companyId: c.id,
-          kind: 'Company',
-          title: c.name,
-          subtitle: `${c.industry || 'Account'} · ${c.status}`,
-        });
-      }
-      for (const ct of c.contacts ?? []) {
-        if (
-          ct.name.toLowerCase().includes(term) ||
-          (ct.email ?? '').toLowerCase().includes(term) ||
-          (ct.title ?? '').toLowerCase().includes(term)
-        ) {
-          out.push({
-            id: `ct-${c.id}-${ct.email || ct.name}`,
-            companyId: c.id,
-            kind: 'Contact',
-            title: ct.name,
-            subtitle: `${ct.title ? ct.title + ' · ' : ''}${c.name}`,
-          });
-        }
-      }
-      for (const d of c.deals ?? []) {
-        if (d.name.toLowerCase().includes(term)) {
-          out.push({
-            id: `d-${d.id}`,
-            companyId: c.id,
-            kind: 'Deal',
-            title: d.name,
-            subtitle: `${c.name} · ${d.stage}`,
-          });
-        }
-      }
-    }
-    return out.slice(0, 12);
-  }, [q, companies]);
+  const groups = useMemo(
+    () => groupHits(searchNova(q, companies, workspaces), 5),
+    [q, companies, workspaces]
+  );
+  const flat = useMemo(() => groups.flatMap((g) => g.hits), [groups]);
 
   useEffect(() => setActive(0), [q]);
 
-  const go = (hit: SearchHit) => {
+  const go = (hit: NovaHit) => {
     setOpen(false);
     setQ('');
-    router.push(`/sales/companies/${hit.companyId}`);
+    router.push(hit.href);
   };
+
+  const pendingWorkspaces = wsLoading && wsIds.some((id) => !(id in workspaces));
 
   return (
     <div ref={boxRef} className="relative mx-2 w-full max-w-md">
-      <div className="flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5">
+      <div className="flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 focus-within:border-brand focus-within:ring-2 focus-within:ring-brand/15">
         <span className="text-slate-400">⌕</span>
         <input
           ref={inputRef}
@@ -134,20 +109,25 @@ function GlobalSearch() {
           onChange={(e) => {
             setQ(e.target.value);
             setOpen(true);
+            setArmed(true);
           }}
-          onFocus={() => setOpen(true)}
+          onFocus={() => {
+            setOpen(true);
+            setArmed(true);
+          }}
           onKeyDown={(e) => {
             if (e.key === 'ArrowDown') {
               e.preventDefault();
-              setActive((a) => Math.min(hits.length - 1, a + 1));
+              setActive((a) => Math.min(flat.length - 1, a + 1));
             } else if (e.key === 'ArrowUp') {
               e.preventDefault();
               setActive((a) => Math.max(0, a - 1));
-            } else if (e.key === 'Enter' && hits[active]) {
-              go(hits[active]);
+            } else if (e.key === 'Enter' && flat[active]) {
+              go(flat[active]);
             }
           }}
-          placeholder="Search companies, contacts, deals…"
+          placeholder="Search companies, people, acct # or user #…"
+          aria-label="Search companies, people, account numbers, user numbers, invoices and deals"
           className="w-full bg-transparent text-sm text-slate-700 outline-none placeholder:text-slate-400"
         />
         <kbd className="hidden rounded border border-slate-300 px-1.5 text-[10px] font-semibold text-slate-400 sm:inline">
@@ -156,29 +136,52 @@ function GlobalSearch() {
       </div>
 
       {open && q.trim() && (
-        <div className="absolute left-0 top-full z-50 mt-1.5 max-h-80 w-full overflow-auto rounded-xl border border-slate-200 bg-white py-1 shadow-xl">
-          {hits.length === 0 ? (
-            <p className="px-3 py-3 text-sm text-slate-400">No matches for “{q.trim()}”.</p>
+        <div className="absolute left-0 top-full z-50 mt-1.5 max-h-[28rem] w-full overflow-auto rounded-xl border border-slate-200 bg-white py-1 shadow-xl sm:w-[32rem]">
+          {flat.length === 0 ? (
+            <p className="px-3 py-3 text-sm text-slate-400">
+              {pendingWorkspaces ? 'Searching accounts…' : <>No matches for “{q.trim()}”.</>}
+            </p>
           ) : (
-            hits.map((h, i) => (
-              <button
-                key={h.id}
-                onMouseEnter={() => setActive(i)}
-                onClick={() => go(h)}
-                className={cn(
-                  'flex w-full items-center justify-between gap-3 px-3 py-2 text-left',
-                  i === active ? 'bg-brand/5' : 'hover:bg-slate-50'
-                )}
-              >
-                <span className="min-w-0">
-                  <span className="block truncate text-sm font-semibold text-slate-800">{h.title}</span>
-                  <span className="block truncate text-xs text-slate-400">{h.subtitle}</span>
-                </span>
-                <span className="shrink-0 rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-slate-500">
-                  {h.kind}
-                </span>
-              </button>
+            groups.map((g) => (
+              <div key={g.kind} className="py-1">
+                <p className="px-3 pb-1 pt-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                  {g.label}
+                  {g.more > 0 && <span className="font-medium normal-case tracking-normal"> · {g.more} more — keep typing</span>}
+                </p>
+                {g.hits.map((h) => {
+                  const i = flat.indexOf(h);
+                  return (
+                    <button
+                      key={h.id}
+                      onMouseEnter={() => setActive(i)}
+                      onClick={() => go(h)}
+                      className={cn(
+                        'flex w-full items-center justify-between gap-3 px-3 py-2 text-left',
+                        i === active ? 'bg-brand/5' : 'hover:bg-slate-50'
+                      )}
+                    >
+                      <span className="min-w-0">
+                        <span className="block truncate text-sm font-semibold text-slate-800">{h.title}</span>
+                        <span className="block truncate text-xs text-slate-400">{h.subtitle}</span>
+                      </span>
+                      <span className="flex shrink-0 flex-col items-end gap-1">
+                        {h.tag && (
+                          <span className="font-mono text-[11px] font-semibold text-slate-500">{h.tag}</span>
+                        )}
+                        <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+                          {KIND_LABEL[h.kind]}
+                        </span>
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
             ))
+          )}
+          {flat.length > 0 && pendingWorkspaces && (
+            <p className="border-t border-slate-100 px-3 py-2 text-[11px] text-slate-400">
+              Still loading people from customer workspaces…
+            </p>
           )}
         </div>
       )}

@@ -43,6 +43,7 @@
  */
 
 import { OPENTABLE } from './config.server';
+import { sortByCloseness } from './diningTime';
 
 /* ------------------------------------------------------------------ OAuth -- */
 
@@ -228,12 +229,16 @@ const DIR_WAIT_MS = 9000; // max a search waits on a cold cache before serving p
 // Progressive cache: `items` grows as pages stream in; `complete` flips true
 // when the whole directory is loaded. A search serves whatever's loaded so far
 // (bounded wait), and the background load keeps filling it for the next search.
+// Once a full copy exists, a TTL refresh is stale-while-revalidate: searches
+// keep using the old complete copy and the new one is swapped in when done.
 const dir: {
   items: OtRestaurant[];
   loadedAt: number;
   complete: boolean;
   loading: boolean;
-} = { items: [], loadedAt: 0, complete: false, loading: false };
+  /** Bumped whenever `items` changes (lets searches skip re-filtering). */
+  version: number;
+} = { items: [], loadedAt: 0, complete: false, loading: false, version: 0 };
 
 async function fetchDirPage(
   headers: Record<string, string>,
@@ -267,6 +272,9 @@ function warmDirectory(): void {
   const fresh = dir.complete && Date.now() - dir.loadedAt < DIR_TTL_MS;
   if (dir.loading || fresh) return;
   dir.loading = true;
+  // A refresh of an already-complete directory builds off to the side and
+  // swaps in at the end; a cold load publishes progressively.
+  const refreshing = dir.complete && dir.items.length > 0;
 
   void (async () => {
     const headers = await authHeaders();
@@ -287,9 +295,12 @@ function warmDirectory(): void {
         const m = mapDirectoryItem(it);
         if (m) acc.push(m);
       }
-      dir.items = acc; // publish (same ref; grows as we push)
-      dir.loadedAt = Date.now();
-      dir.complete = pages <= 1;
+      if (!refreshing) {
+        dir.items = acc; // publish (same ref; grows as we push)
+        dir.loadedAt = Date.now();
+        dir.complete = pages <= 1;
+        dir.version++;
+      }
 
       // Worker pool over the remaining offsets.
       const offsets: number[] = [];
@@ -304,14 +315,21 @@ function warmDirectory(): void {
               const m = mapDirectoryItem(it);
               if (m) acc.push(m);
             }
+            if (!refreshing) dir.version++;
           }
         }
       };
       await Promise.all(
         Array.from({ length: Math.min(DIR_CONCURRENCY, offsets.length || 1) }, () => worker())
       );
+      // Don't let a refresh that mostly failed replace a good copy.
+      if (!refreshing || acc.length >= dir.items.length * 0.9) {
+        dir.items = acc;
+        dir.version++;
+      }
       dir.loadedAt = Date.now();
       dir.complete = true;
+      searchCache.clear();
     } finally {
       dir.loading = false;
     }
@@ -329,8 +347,12 @@ export function primeDirectory(): void {
  * DIR_WAIT_MS for enough to be useful, then returns whatever's loaded.
  */
 async function loadDirectory(): Promise<OtRestaurant[]> {
-  const fresh = dir.complete && Date.now() - dir.loadedAt < DIR_TTL_MS;
-  if (fresh) return dir.items;
+  // Any complete copy (even past its TTL) is served immediately; a stale one
+  // refreshes in the background.
+  if (dir.complete) {
+    if (Date.now() - dir.loadedAt >= DIR_TTL_MS) warmDirectory();
+    return dir.items;
+  }
   warmDirectory();
   const deadline = Date.now() + DIR_WAIT_MS;
   // Serve complete results if the load finishes within the budget; otherwise
@@ -339,6 +361,121 @@ async function loadDirectory(): Promise<OtRestaurant[]> {
     await sleep(150);
   }
   return dir.items;
+}
+
+type DirQuery = {
+  city?: string;
+  genre?: string;
+  nameQuery?: string;
+  geo?: { lat?: number; lng?: number; radiusMi?: number };
+};
+
+/** Filter a directory snapshot by city (name or radius), genre and name. */
+function filterDirectory(all: OtRestaurant[], qy: DirQuery): OtRestaurant[] {
+  const c = (qy.city || '').trim().toLowerCase();
+  const q = (qy.nameQuery || '').trim().toLowerCase();
+  const genre = qy.genre;
+  // "In and near the city": when we know the city's coordinates, include venues
+  // within a radius (default ~30 mi) OR a city/metro-name match. This surfaces
+  // suburbs and neighbouring towns, not just an exact city-name hit.
+  const lat = qy.geo?.lat;
+  const lng = qy.geo?.lng;
+  const radius = qy.geo?.radiusMi ?? 30;
+  const hasGeo = typeof lat === 'number' && typeof lng === 'number';
+  // Cheap bounding box before the haversine (1° lat ≈ 69 mi).
+  const dLat = radius / 69;
+  const dLng = hasGeo ? radius / (69 * Math.max(0.2, Math.cos(((lat as number) * Math.PI) / 180))) : 0;
+  const out: OtRestaurant[] = [];
+  for (const r of all) {
+    if (genre && r.genre !== genre) continue;
+    if (q && !r.name.toLowerCase().includes(q) && !r.cuisine.toLowerCase().includes(q)) continue;
+    let dist: number | undefined;
+    let near = false;
+    if (
+      hasGeo &&
+      typeof r.lat === 'number' &&
+      typeof r.lng === 'number' &&
+      Math.abs(r.lat - (lat as number)) <= dLat &&
+      Math.abs(r.lng - (lng as number)) <= dLng
+    ) {
+      dist = milesBetween(lat as number, lng as number, r.lat, r.lng);
+      near = dist <= radius;
+    }
+    if (c || hasGeo) {
+      const rc = r.city.toLowerCase();
+      const nameMatch =
+        !c ||
+        rc.includes(c) ||
+        c.includes(rc) ||
+        r.neighborhood.toLowerCase().includes(c) ||
+        (r.metro || '').toLowerCase().includes(c);
+      if (!(nameMatch || near)) continue;
+    }
+    out.push(dist === undefined ? r : { ...r, distanceMi: dist });
+  }
+  return out;
+}
+
+/** Recent complete search results, keyed by query (cleared on directory refresh). */
+const SEARCH_TTL_MS = 5 * 60 * 1000;
+const searchCache = new Map<string, { at: number; items: OtRestaurant[] }>();
+
+/** How long a cold-cache search waits before serving what's loaded so far. */
+const COLD_FIRST_MS = 1200; // serve once we have a useful page of matches…
+const COLD_MIN_MATCHES = 24;
+const COLD_ANY_MS = 3000; // …or any match at all by this point
+
+/**
+ * Directory search that never blocks on a cold cache for long. With a complete
+ * directory (fresh or stale) it answers immediately (and caches the answer).
+ * On a cold container it waits only until there's a useful set of matches,
+ * returning `complete: false` so the client can re-ask for the rest.
+ */
+export async function searchDirectoryProgressive(
+  city?: string,
+  genre?: string,
+  nameQuery?: string,
+  geo?: { lat?: number; lng?: number; radiusMi?: number }
+): Promise<{ items: OtRestaurant[]; complete: boolean }> {
+  const qy: DirQuery = { city, genre, nameQuery, geo };
+  const key = JSON.stringify([
+    (city || '').trim().toLowerCase(),
+    genre || '',
+    (nameQuery || '').trim().toLowerCase(),
+    geo?.lat ?? null,
+    geo?.lng ?? null,
+    geo?.radiusMi ?? null,
+  ]);
+
+  if (dir.complete) {
+    if (Date.now() - dir.loadedAt >= DIR_TTL_MS) warmDirectory();
+    const hit = searchCache.get(key);
+    if (hit && Date.now() - hit.at < SEARCH_TTL_MS) return { items: hit.items, complete: true };
+    const items = filterDirectory(dir.items, qy);
+    if (searchCache.size > 500) searchCache.clear();
+    searchCache.set(key, { at: Date.now(), items });
+    return { items, complete: true };
+  }
+
+  warmDirectory();
+  const startedAt = Date.now();
+  let seen = -1;
+  let items: OtRestaurant[] = [];
+  for (;;) {
+    if (dir.version !== seen) {
+      seen = dir.version;
+      items = filterDirectory(dir.items, qy);
+    }
+    if (dir.complete) return { items: filterDirectory(dir.items, qy), complete: true };
+    const elapsed = Date.now() - startedAt;
+    if (elapsed >= COLD_FIRST_MS && items.length >= COLD_MIN_MATCHES) break;
+    if (elapsed >= COLD_ANY_MS && items.length > 0) break;
+    if (elapsed >= DIR_WAIT_MS) break;
+    // Nothing loading and nothing loaded (bad credentials / upstream down).
+    if (!dir.loading && dir.items.length === 0 && elapsed > 300) break;
+    await sleep(120);
+  }
+  return { items, complete: false };
 }
 
 /**
@@ -352,40 +489,7 @@ export async function searchDirectory(
   nameQuery?: string,
   geo?: { lat?: number; lng?: number; radiusMi?: number }
 ): Promise<OtRestaurant[]> {
-  const all = await loadDirectory();
-  if (!all.length) return [];
-  const c = (city || '').trim().toLowerCase();
-  const q = (nameQuery || '').trim().toLowerCase();
-  // "In and near the city": when we know the city's coordinates, include venues
-  // within a radius (default ~30 mi) OR a city/metro-name match. This surfaces
-  // suburbs and neighbouring towns, not just an exact city-name hit.
-  const lat = geo?.lat;
-  const lng = geo?.lng;
-  const radius = geo?.radiusMi ?? 30;
-  const hasGeo = typeof lat === 'number' && typeof lng === 'number';
-  const out = all
-    .map((r) => {
-      const nameMatch =
-        !c ||
-        r.city.toLowerCase().includes(c) ||
-        c.includes(r.city.toLowerCase()) ||
-        r.neighborhood.toLowerCase().includes(c) ||
-        (r.metro || '').toLowerCase().includes(c);
-      let near = false;
-      let dist: number | undefined;
-      if (hasGeo && typeof r.lat === 'number' && typeof r.lng === 'number') {
-        dist = milesBetween(lat as number, lng as number, r.lat, r.lng);
-        near = dist <= radius;
-      }
-      return { r: { ...r, distanceMi: dist }, cityOk: nameMatch || near };
-    })
-    .filter(({ r, cityOk }) => {
-      const genreOk = !genre || r.genre === genre;
-      const nameOk = !q || r.name.toLowerCase().includes(q) || r.cuisine.toLowerCase().includes(q);
-      return (c || hasGeo ? cityOk : true) && genreOk && nameOk;
-    })
-    .map(({ r }) => r);
-  return out;
+  return (await searchDirectoryProgressive(city, genre, nameQuery, geo)).items;
 }
 
 /** Expose the raw cached directory size (diagnostics). */
@@ -501,7 +605,7 @@ export async function getAvailabilityRaw(args: {
 
 /**
  * Single-search availability for one restaurant. We ask OpenTable for a window
- * around the requested time (±120 min) so that, when the exact time is taken,
+ * around the requested time (±150 min) so that, when the exact time is taken,
  * we can still surface the nearest bookable slots.
  */
 export async function getAvailability(args: {
@@ -531,8 +635,14 @@ export async function getAvailability(args: {
       partySize: args.partySize,
       requestedTime: args.time,
       requestedAvailable,
-      // Exclude the exact requested time from the "alternatives" list.
-      slots: slots.filter((s) => s.time !== args.time).slice(0, 8),
+      // Alternatives (the exact requested time excluded), NEAREST first — so a
+      // table 15 minutes either side wins over one two hours earlier. The old
+      // chronological slice kept only the earliest times in the ±150 min
+      // window and dropped the close ones.
+      slots: sortByCloseness(
+        slots.filter((s) => s.time !== args.time),
+        args.time
+      ).slice(0, 16),
     };
   } catch {
     return null;

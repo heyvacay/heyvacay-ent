@@ -16,16 +16,18 @@ const LINKS = [
 const SIGN_IN_URL = '/signin';
 const GET_STARTED_URL = '/signup';
 
-function Logo() {
+function Logo({ base = '' }: { base?: string }) {
   return (
-    <a href="#top" className="flex items-center" aria-label="HeyVacay Enterprise home">
+    <a href={`${base}#top`} className="flex items-center" aria-label="HeyVacay Enterprise home">
       {/* The real HeyVacay wordmark + Enterprise lockup (same asset the app uses). */}
       <BrandLogo tone="light" imgClassName="h-6" />
     </a>
   );
 }
 
-export default function Nav() {
+/** `base` prefixes the in-page section links (e.g. "/" on a sub-page so they
+ *  point back at the landing page's sections). */
+export default function Nav({ base = '' }: { base?: string } = {}) {
   const [scrolled, setScrolled] = useState(false);
   const [open, setOpen] = useState(false);
 
@@ -45,13 +47,13 @@ export default function Nav() {
       }`}
     >
       <nav className="mx-auto flex h-16 max-w-7xl items-center justify-between px-5 sm:px-8">
-        <Logo />
+        <Logo base={base} />
 
         <div className="hidden items-center gap-8 lg:flex">
           {LINKS.map((l) => (
             <a
               key={l.href}
-              href={l.href}
+              href={`${base}${l.href}`}
               className="text-sm font-medium text-muted transition-colors hover:text-white"
             >
               {l.label}
@@ -97,7 +99,7 @@ export default function Nav() {
             {LINKS.map((l) => (
               <a
                 key={l.href}
-                href={l.href}
+                href={`${base}${l.href}`}
                 onClick={() => setOpen(false)}
                 className="rounded-lg px-3 py-3 text-base font-medium text-mist hover:bg-white/5"
               >
