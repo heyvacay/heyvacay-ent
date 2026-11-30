@@ -3,7 +3,7 @@
 import { Suspense, useState } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
-import { Logo } from '@/components/app/Logo';
+import { AuthSplit } from '@/components/app/AuthSplit';
 import { authReset, commitRealLogin } from '@/lib/auth/client';
 
 function ResetInner() {
@@ -37,25 +37,10 @@ function ResetInner() {
   };
 
   return (
-    <div className="grid min-h-screen lg:grid-cols-2">
-      <div className="relative hidden flex-col justify-between bg-navy-deep p-10 text-white lg:flex">
-        <Logo tone="light" imgClassName="h-7" />
-        <div>
-          <h1 className="font-display text-3xl font-bold leading-tight">
-            Choose a new <span className="text-brand">password.</span>
-          </h1>
-          <p className="mt-3 max-w-sm text-sm text-slate-300">
-            Pick something at least 8 characters. You&apos;ll be signed in right after.
-          </p>
-        </div>
-        <p className="text-xs text-slate-500">© 2026 HeyVacay, Inc.</p>
-      </div>
-
-      <div className="flex items-center justify-center px-5 py-12">
-        <div className="w-full max-w-sm">
-          <div className="mb-6 lg:hidden">
-            <Logo imgClassName="h-7" />
-          </div>
+    <AuthSplit
+      title={<>Choose a new <span className="text-brand">password.</span></>}
+      sub="Pick something at least 8 characters. You'll be signed in right after."
+    >
 
           {missing ? (
             <div className="rounded-2xl border border-red-200 bg-red-50 p-6 text-center">
@@ -114,9 +99,7 @@ function ResetInner() {
               </form>
             </>
           )}
-        </div>
-      </div>
-    </div>
+    </AuthSplit>
   );
 }
 

@@ -2,7 +2,8 @@
 
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { Logo } from '@/components/app/Logo';
+import { AuthSplit, GoogleMark, MicrosoftMark } from '@/components/app/AuthSplit';
+import { Lock } from '@/components/icons';
 import { useStore } from '@/lib/store';
 import { markSignedIn } from '@/lib/session';
 import { authLogin, authVerify, authResend, commitRealLogin } from '@/lib/auth/client';
@@ -208,34 +209,16 @@ export default function SignInPage() {
   };
 
   const SSO = [
-    { label: 'Continue with Google', bg: 'bg-white text-slate-700 border border-slate-300' },
-    { label: 'Continue with Microsoft', bg: 'bg-white text-slate-700 border border-slate-300' },
-    { label: 'Continue with SSO (SAML)', bg: 'bg-slate-900 text-white' },
+    { label: 'Continue with Google', icon: <GoogleMark /> },
+    { label: 'Continue with Microsoft', icon: <MicrosoftMark /> },
+    { label: 'Continue with SSO (SAML)', icon: <Lock className="h-4 w-4 text-slate-500" /> },
   ];
 
   return (
-    <div className="grid min-h-screen lg:grid-cols-2">
-      {/* brand panel */}
-      <div className="relative hidden flex-col justify-between bg-navy-deep p-10 text-white lg:flex">
-        <Logo tone="light" imgClassName="h-7" />
-        <div>
-          <h1 className="font-display text-3xl font-bold leading-tight">
-            Corporate travel &amp; expense, <span className="text-brand">free.</span>
-          </h1>
-          <p className="mt-3 max-w-sm text-sm text-slate-300">
-            Book flights and hotels in policy, keep spend on budget, and earn your team rewards on
-            every trip.
-          </p>
-        </div>
-        <p className="text-xs text-slate-500">© 2026 HeyVacay, Inc.</p>
-      </div>
-
-      {/* form */}
-      <div className="flex items-center justify-center px-5 py-12">
-        <div className="w-full max-w-sm">
-          <div className="mb-6 lg:hidden">
-            <Logo imgClassName="h-7" />
-          </div>
+    <AuthSplit
+      title={<>Corporate travel &amp; expense, <span className="text-brand">free.</span></>}
+      sub="Book flights and hotels in policy, keep spend on budget, and earn your team rewards on every trip."
+    >
 
           {/* Demo data vs. brand-new-company experience */}
           <div className="mb-5 flex rounded-lg bg-slate-100 p-1 text-sm font-medium">
@@ -279,7 +262,7 @@ export default function SignInPage() {
             </div>
           ) : (
           <>
-          <h2 className="font-display text-2xl font-bold text-slate-900">Welcome back</h2>
+          <h2 className="font-display text-3xl font-bold tracking-tight text-slate-900">Welcome back</h2>
           <p className="mt-1 text-sm text-slate-500">Sign in to your workspace.</p>
 
           {accounts.length > 1 && (
@@ -307,15 +290,16 @@ export default function SignInPage() {
               <button
                 key={s.label}
                 onClick={enterFullAccess}
-                className={`w-full rounded-lg py-2.5 text-sm font-semibold transition hover:brightness-95 ${s.bg}`}
+                className="flex w-full items-center justify-center gap-2.5 rounded-lg border border-slate-300 bg-white py-2.5 text-sm font-semibold text-slate-700 transition hover:bg-slate-50"
               >
+                {s.icon}
                 {s.label}
               </button>
             ))}
           </div>
 
           <div className="my-5 flex items-center gap-3 text-xs text-slate-400">
-            <span className="h-px flex-1 bg-slate-200" /> or work email <span className="h-px flex-1 bg-slate-200" />
+            <span className="h-px flex-1 bg-slate-200 dark:bg-white/10" /> or work email <span className="h-px flex-1 bg-slate-200 dark:bg-white/10" />
           </div>
 
           {needsVerify ? (
@@ -422,8 +406,6 @@ export default function SignInPage() {
           </p>
           </>
           )}
-        </div>
-      </div>
-    </div>
+    </AuthSplit>
   );
 }

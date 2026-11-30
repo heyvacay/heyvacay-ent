@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 import Link from 'next/link';
-import { Logo } from '@/components/app/Logo';
+import { AuthSplit } from '@/components/app/AuthSplit';
 import { authForgot } from '@/lib/auth/client';
 
 /**
@@ -25,26 +25,10 @@ export default function ForgotPage() {
   };
 
   return (
-    <div className="grid min-h-screen lg:grid-cols-2">
-      <div className="relative hidden flex-col justify-between bg-navy-deep p-10 text-white lg:flex">
-        <Logo tone="light" imgClassName="h-7" />
-        <div>
-          <h1 className="font-display text-3xl font-bold leading-tight">
-            Back to booking in <span className="text-brand">no time.</span>
-          </h1>
-          <p className="mt-3 max-w-sm text-sm text-slate-300">
-            Reset your password securely — we&apos;ll email you a single-use link that expires in an
-            hour.
-          </p>
-        </div>
-        <p className="text-xs text-slate-500">© 2026 HeyVacay, Inc.</p>
-      </div>
-
-      <div className="flex items-center justify-center px-5 py-12">
-        <div className="w-full max-w-sm">
-          <div className="mb-6 lg:hidden">
-            <Logo imgClassName="h-7" />
-          </div>
+    <AuthSplit
+      title={<>Back to booking in <span className="text-brand">no time.</span></>}
+      sub="Reset your password securely — we'll email you a single-use link that expires in an hour."
+    >
 
           {sent ? (
             <div className="rounded-2xl border border-brand/30 bg-brand/5 p-6 text-center">
@@ -96,8 +80,6 @@ export default function ForgotPage() {
               </p>
             </>
           )}
-        </div>
-      </div>
-    </div>
+    </AuthSplit>
   );
 }
