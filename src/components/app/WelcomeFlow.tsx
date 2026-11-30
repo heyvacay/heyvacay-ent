@@ -71,12 +71,7 @@ export function WelcomeFlow({
     {
       selector: '[data-tour="nav-/app/book"]',
       title: 'Book your travel here',
-      body: 'Search flights and hotels at your company’s negotiated rates. Every option is clearly flagged against your travel policy, so you always know what’s in policy before you book.',
-    },
-    {
-      selector: '[data-tour="nav-/app/plan"]',
-      title: 'Plan a whole trip',
-      body: 'Flight + hotel (and train or a rental car) together, submitted for one approval. We’ll save your choices as you go.',
+      body: 'Search flights, hotels, or a flight + hotel package at your company’s negotiated rates. Every option is clearly flagged against your travel policy, so you always know what’s in policy before you book.',
     },
     {
       selector: '[data-tour="nav-/app/trips"]',

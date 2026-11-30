@@ -45,20 +45,20 @@ import {
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Train, Car } from 'lucide-react';
 
-type ProductType = BookingType | 'train' | 'car';
+type ProductType = BookingType | 'package' | 'train' | 'car';
 const PRODUCTS: {
   key: ProductType;
   label: string;
   Icon: React.ComponentType<{ className?: string }>;
 }[] = [
   { key: 'flight', label: 'Flights', Icon: Plane },
-  { key: 'hotel', label: 'Hotels', Icon: Receipt },
+  { key: 'hotel', label: 'Hotels', Icon: Building },
+  { key: 'package', label: 'Package', Icon: Luggage },
   { key: 'train', label: 'Trains', Icon: Train },
   { key: 'car', label: 'Cars', Icon: Car },
 ];
 import {
   Plane,
-  Receipt,
   Check,
   Shield,
   Gift,
@@ -67,6 +67,7 @@ import {
   Sparkles,
   Calendar,
   ArrowRight,
+  Luggage,
 } from '@/components/icons';
 import type {
   BookingType,
@@ -517,6 +518,10 @@ export default function BookPage() {
 
   // hotel inputs
   const [hotelText, setHotelText] = useState('');
+  // Package (flight + hotel): destination city for the stay + flight.
+  const [pkgDestText, setPkgDestText] = useState('');
+  const [pkgDest, setPkgDest] = useState<HotelPlace | null>(null);
+  const [pkgError, setPkgError] = useState<string | null>(null);
   const [hotelPlace, setHotelPlace] = useState<HotelPlace | null>(null);
 
   // shared
@@ -571,6 +576,7 @@ export default function BookPage() {
     const urlEvent = searchParams.get('eventId');
     if (urlEvent && urlEvent !== eventId) setEventId(urlEvent);
     if (urlEvent && searchParams.get('type') === 'hotel') setType('hotel');
+    if (!urlEvent && searchParams.get('type') === 'package') setType('package');
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [searchParams]);
 
@@ -1359,6 +1365,77 @@ export default function BookPage() {
               </Field>
             </div>
           )
+        ) : type === 'package' ? (
+          <>
+            <p className="mb-3 text-sm text-slate-500">
+              Flight + hotel in one trip — pick your stay, then your flight, and submit it for one
+              approval.
+            </p>
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+              <PlaceField<FlightSug>
+                label="Flying from"
+                placeholder="City or airport"
+                value={originText}
+                onChange={(v) => {
+                  setOriginText(v);
+                  setOrigin(null);
+                }}
+                fetcher={async (q) =>
+                  (await placesFlights(q)).map((p) => ({ ...p, key: p.code }))
+                }
+                onPick={(s) => setOrigin(s)}
+              />
+              <PlaceField<HotelSug>
+                label="Going to"
+                placeholder="City"
+                value={pkgDestText}
+                onChange={(v) => {
+                  setPkgDestText(v);
+                  setPkgDest(null);
+                }}
+                fetcher={async (q) =>
+                  (await placesHotels(q))
+                    .filter((p) => p.type === 'region')
+                    .map((p) => ({ ...p, key: `r${p.regionId}` }))
+                }
+                onPick={(s) => setPkgDest(s)}
+              />
+              <Field label="Dates">
+                <HvRangeField
+                  value={{ from: dStart, to: dEnd }}
+                  maxRangeDays={30}
+                  onChange={(r) => {
+                    if (r?.from) setStart(toISO(r.from));
+                    if (r?.to) setEnd(toISO(r.to));
+                  }}
+                />
+              </Field>
+            </div>
+            {pkgError && <p className="mt-3 text-sm text-red-600">{pkgError}</p>}
+            <Button
+              className="mt-4"
+              onClick={() => {
+                if (!origin || !pkgDest) {
+                  setPkgError('Pick where you’re flying from and where you’re going.');
+                  return;
+                }
+                if (!end || end <= start) {
+                  setPkgError('Check-out must be after check-in.');
+                  return;
+                }
+                setPkgError(null);
+                const qs = new URLSearchParams({
+                  origin: origin.code,
+                  dest: pkgDest.label,
+                  start,
+                  end,
+                });
+                router.push(`/app/plan?${qs.toString()}`);
+              }}
+            >
+              Search packages
+            </Button>
+          </>
         ) : (
           <ComingSoon product={type} />
         )}

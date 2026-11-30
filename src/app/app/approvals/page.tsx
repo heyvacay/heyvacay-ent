@@ -11,25 +11,31 @@ import {
 } from '@/components/app/ui';
 import { money, dateRange } from '@/lib/format';
 import { Shield, Check, BookingTypeIcon } from '@/components/icons';
+import { PlanApprovalRow } from '@/components/app/TripPlanRows';
 
 export default function ApprovalsPage() {
-  const { state, userById } = useStore();
+  const { state, userById, resolvePlanLive } = useStore();
 
   // Travel approvals are for bookings only — hotels, flights and rides.
   // Expense review lives in the Expenses section.
   const trips = state.bookings.filter((b) => b.status === 'pending_approval');
-  const awaiting = trips.reduce((s, b) => s + b.price, 0);
-  const clear = trips.length === 0;
+  // Flight + hotel packages submitted as one trip for one approval.
+  const packages = (state.tripPlans ?? []).filter((p) => p.status === 'pending_approval');
+  const packageTotal = (p: (typeof packages)[number]) =>
+    (p.flight?.opt.price ?? 0) + (p.hotel?.opt.price ?? 0);
+  const awaiting =
+    trips.reduce((s, b) => s + b.price, 0) + packages.reduce((s, p) => s + packageTotal(p), 0);
+  const clear = trips.length === 0 && packages.length === 0;
 
   return (
     <div>
       <PageHeader
         title="Travel approvals"
-        subtitle="Hotels, flights and rides waiting on your approval. Expenses are reviewed in the Expenses section."
+        subtitle="Hotels, flights, packages and rides waiting on your approval. Expenses are reviewed in the Expenses section."
       />
 
       <div className="grid gap-4 sm:grid-cols-2">
-        <StatCard label="Trips to review" value={trips.length} />
+        <StatCard label="Trips to review" value={trips.length + packages.length} />
         <StatCard accent label="Value awaiting" value={money(awaiting)} />
       </div>
 
@@ -42,6 +48,27 @@ export default function ApprovalsPage() {
         </div>
       ) : (
         <div className="mt-8 space-y-8">
+          {packages.length > 0 && (
+            <section>
+              <h2 className="mb-3 font-display text-lg font-bold text-slate-900">
+                Packages awaiting approval
+              </h2>
+              <p className="-mt-2 mb-3 text-xs text-slate-500">
+                Approving books both the flight and hotel and emails the traveler the confirmations.
+              </p>
+              <div className="space-y-3">
+                {packages.map((p) => (
+                  <PlanApprovalRow
+                    key={p.id}
+                    plan={p}
+                    travelerName={userById(p.travelerId)?.name ?? '—'}
+                    onResolve={resolvePlanLive}
+                  />
+                ))}
+              </div>
+            </section>
+          )}
+
           {trips.length > 0 && (
             <section>
               <h2 className="mb-3 font-display text-lg font-bold text-slate-900">

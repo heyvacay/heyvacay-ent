@@ -32,6 +32,8 @@ export default function AdminDashboard() {
       ? companySavings / (companySpend + companySavings)
       : 0;
   const pending = state.bookings.filter((b) => b.status === 'pending_approval');
+  const pendingPackages = (state.tripPlans ?? []).filter((p) => p.status === 'pending_approval');
+  const pendingCount = pending.length + pendingPackages.length;
   const activeEmployees = state.users.filter((u) => u.status === 'active').length;
   const deptBudgets = state.budgets.filter((b) => b.scope === 'department');
   // Recent bookings, split by who they belong to: mine, my team's (my direct
@@ -87,8 +89,8 @@ export default function AdminDashboard() {
         />
         <StatCard
           label="Pending approvals"
-          value={pending.length}
-          sub={pending.length ? 'Needs your review' : 'All clear'}
+          value={pendingCount}
+          sub={pendingCount ? 'Needs your review' : 'All clear'}
         />
         <StatCard
           label="Active travelers"
@@ -138,12 +140,33 @@ export default function AdminDashboard() {
           <h2 className="mb-4 font-display text-lg font-bold text-slate-900">
             Approvals
           </h2>
-          {pending.length === 0 ? (
+          {pendingCount === 0 ? (
             <p className="rounded-xl border border-dashed border-slate-200 bg-slate-50 py-8 text-center text-sm text-slate-400">
               Nothing waiting on you.
             </p>
           ) : (
             <div className="space-y-3">
+              {pendingPackages.map((p) => (
+                <div key={p.id} className="rounded-xl border border-slate-200 p-3">
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <p className="text-sm font-semibold text-slate-800">
+                        Package · {p.destination}
+                      </p>
+                      <p className="text-xs text-slate-400">
+                        {userById(p.travelerId)?.name} ·{' '}
+                        {money((p.flight?.opt.price ?? 0) + (p.hotel?.opt.price ?? 0))}
+                      </p>
+                    </div>
+                    <Badge color="amber">Review</Badge>
+                  </div>
+                  <div className="mt-3">
+                    <Button size="sm" href="/app/approvals" className="w-full">
+                      Review &amp; decide
+                    </Button>
+                  </div>
+                </div>
+              ))}
               {pending.map((b) => (
                 <div
                   key={b.id}

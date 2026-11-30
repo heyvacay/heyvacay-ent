@@ -30,7 +30,6 @@ import {
   TrendUp,
   Bell,
   MapPin,
-  Route,
   Lock,
   Leaf,
   CarTaxi,
@@ -72,7 +71,6 @@ const ADMIN_NAV: NavSection[] = [
     items: [
       { href: '/app/dashboard', label: 'Dashboard', icon: ChartBar },
       { href: '/app/book', label: 'Book travel', icon: Luggage },
-      { href: '/app/plan', label: 'Plan a trip', icon: Route },
       { href: '/app/rides', label: 'Book a ride', icon: CarTaxi },
     ],
   },
@@ -113,7 +111,6 @@ const EMPLOYEE_NAV: NavSection[] = [
     title: null,
     items: [
       { href: '/app/book', label: 'Home', icon: Luggage },
-      { href: '/app/plan', label: 'Plan a trip', icon: Route },
       { href: '/app/rides', label: 'Book a ride', icon: CarTaxi },
       { href: '/app/trips', label: 'My trips', icon: Calendar },
       { href: '/app/events', label: 'Events', icon: Users },
@@ -306,7 +303,9 @@ export default function AppShell({ children }: { children: ReactNode }) {
             )}
             {section.items.map((item) => {
               const Icon = item.icon;
-              const active = pathname === item.href;
+              // The package flow (/app/plan) lives under Book travel.
+              const active =
+                pathname === item.href || (item.href === '/app/book' && pathname === '/app/plan');
               return (
                 <Link
                   key={item.href}

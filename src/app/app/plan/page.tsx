@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState, type ReactNode } from 'react';
+import Link from 'next/link';
 import { useStore } from '@/lib/store';
 import {
   placesFlights,
@@ -13,15 +14,13 @@ import {
 import { HvRangeField } from '@/components/datepicker/HvDatePicker';
 import { format as fmtDate, parseISO } from 'date-fns';
 import { Button, Card, Field, Input, PageHeader, Badge, cn } from '@/components/app/ui';
-import { money, num, addDays, todayISO, dateRange, uid } from '@/lib/format';
+import { money, addDays, todayISO, dateRange, uid } from '@/lib/format';
 import { Plane, Building, Shield, ArrowRight, Sparkles, Check } from '@/components/icons';
-import { Train, Car, CarTaxiFront } from 'lucide-react';
-import { GroundSavings } from '@/components/app/GroundSavings';
-import { tripDays } from '@/lib/rideshare';
 import { rewardsFor } from '@/lib/rewards';
 import { FlightRow, HotelCard, type Sig } from '@/components/app/results';
 import type { InventoryOption, PlannedItem, TripPlan, LiveBookingContext } from '@/lib/types';
 import { splitName } from '@/lib/liveBooking';
+import { PlanApprovalRow, MyPlanRow } from '@/components/app/TripPlanRows';
 
 const toISO = (d: Date) => fmtDate(d, 'yyyy-MM-dd');
 
@@ -309,27 +308,18 @@ export default function PlanTripPage() {
 
   return (
     <div className="pb-10">
+      <Link href="/app/book" className="text-sm font-medium text-brand-dark hover:underline">
+        ← Book travel
+      </Link>
       <PageHeader
-        title="Plan a trip"
-        subtitle="Search flights and hotels together, pick each from the same cards you book with, and submit the whole trip for approval at once."
+        title="Book a package"
+        subtitle="Flight + hotel together — pick your stay, then your flight, and submit it as one trip with one approval."
       />
 
       {/* ---- search hero (also the editor you return to) ---- */}
       {step === 'search' && (
         <div className="overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-sm dark:border-white/10 dark:bg-white/5">
-          <div className="border-b border-slate-100 bg-gradient-to-r from-brand/15 via-brand/5 to-transparent px-5 py-5 dark:border-white/10 sm:px-7 sm:py-7">
-            <span className="inline-flex items-center gap-1.5 rounded-full bg-brand/15 px-3 py-1 text-xs font-bold uppercase tracking-wide text-brand-dark">
-              <Sparkles className="h-3.5 w-3.5" /> Package trip
-            </span>
-            <h2 className="mt-3 font-display text-2xl font-bold text-slate-900 dark:text-white sm:text-3xl">
-              Where to, {firstName}?
-            </h2>
-            <p className="mt-1 max-w-xl text-sm text-slate-500">
-              Choose your hotel first, then your flight — we bundle them into one trip and one
-              approval, just like booking a HeyVacay package.
-            </p>
-          </div>
-          <div className="px-5 pb-5 pt-5 sm:px-7 sm:pb-7 sm:pt-6">
+          <div className="p-5 sm:p-6">
             <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
               <Typeahead
                 label="Flying from"
@@ -369,59 +359,9 @@ export default function PlanTripPage() {
               </Field>
               <div className="flex items-end">
                 <Button className="w-full" onClick={search} disabled={loading}>
-                  {loading ? 'Searching…' : 'Search hotels & flights'}
+                  {loading ? 'Searching…' : 'Search packages'}
                 </Button>
               </div>
-            </div>
-            <div className="mt-4 border-t border-slate-200 pt-4 dark:border-white/10">
-              <div className="mb-2 flex items-center gap-2">
-                <p className="text-sm font-semibold text-slate-700 dark:text-slate-200">
-                  Add ground transportation
-                </p>
-                {groundPolicy !== 'any' && (
-                  <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-700 dark:bg-amber-500/15 dark:text-amber-300">
-                    Policy: {groundPolicy === 'rideshare' ? 'Rideshare only' : 'Rental car only'}
-                  </span>
-                )}
-              </div>
-              <div className="flex flex-wrap gap-3">
-                <GroundToggle
-                  active={addTrain}
-                  onToggle={() => setAddTrain((v) => !v)}
-                  Icon={Train}
-                  label="Rail"
-                  sub="Train between cities"
-                />
-                {groundPolicy !== 'rental' && (
-                  <GroundToggle
-                    active={addRide}
-                    onToggle={() => setAddRide((v) => !v)}
-                    Icon={CarTaxiFront}
-                    label="Rideshare"
-                    sub="Uber / Lyft at destination"
-                  />
-                )}
-                {groundPolicy !== 'rideshare' && (
-                  <GroundToggle
-                    active={addCar}
-                    onToggle={() => setAddCar((v) => !v)}
-                    Icon={Car}
-                    label="Rental car"
-                    sub="Pick-up at destination"
-                  />
-                )}
-              </div>
-              {(addTrain || addCar || addRide) && (
-                <p className="mt-2 text-xs text-slate-400">
-                  Our travel team arranges this with the trip and adds it to the approval.
-                </p>
-              )}
-              {/* Savings guidance when the traveler gets to choose. */}
-              {groundPolicy === 'any' && (
-                <div className="mt-3">
-                  <GroundSavings days={tripDays(start, end)} compact />
-                </div>
-              )}
             </div>
             {error && <p className="mt-3 text-sm text-red-600">{error}</p>}
           </div>
@@ -788,56 +728,6 @@ function StickyBar({ left, children }: { left: ReactNode; children: ReactNode })
 }
 
 
-/** A serious, selectable ground-transport option (not a playful chip). */
-function GroundToggle({
-  active,
-  onToggle,
-  Icon,
-  label,
-  sub,
-}: {
-  active: boolean;
-  onToggle: () => void;
-  Icon: React.ComponentType<{ className?: string }>;
-  label: string;
-  sub: string;
-}) {
-  return (
-    <button
-      type="button"
-      onClick={onToggle}
-      aria-pressed={active}
-      className={cn(
-        'flex min-w-[12rem] flex-1 items-center gap-3 rounded-xl border px-4 py-3 text-left transition sm:flex-none',
-        active
-          ? 'border-brand bg-brand/5 ring-1 ring-brand/30'
-          : 'border-slate-200 bg-white hover:border-slate-300 dark:border-white/10 dark:bg-white/5'
-      )}
-    >
-      <span
-        className={cn(
-          'grid h-9 w-9 shrink-0 place-items-center rounded-lg transition-colors',
-          active ? 'bg-brand text-navy' : 'bg-slate-100 text-slate-500 dark:bg-white/10 dark:text-slate-300'
-        )}
-      >
-        <Icon className="h-5 w-5" />
-      </span>
-      <span className="min-w-0 flex-1">
-        <span className="block text-sm font-semibold text-slate-800 dark:text-slate-100">{label}</span>
-        <span className="block text-xs text-slate-400">{sub}</span>
-      </span>
-      <span
-        className={cn(
-          'grid h-5 w-5 shrink-0 place-items-center rounded-full border transition-colors',
-          active ? 'border-brand bg-brand text-navy' : 'border-slate-300 text-transparent dark:border-white/20'
-        )}
-      >
-        <Check className="h-3 w-3" />
-      </span>
-    </button>
-  );
-}
-
 function Typeahead({
   label,
   placeholder,
@@ -943,99 +833,6 @@ function ExtraLeg({ label, note }: { label: string; note: string }) {
         <p className="truncate text-sm font-medium text-slate-800 dark:text-slate-100">{note}</p>
       </div>
       <Badge color="amber">To arrange</Badge>
-    </div>
-  );
-}
-
-function PlanApprovalRow({
-  plan,
-  travelerName,
-  onResolve,
-}: {
-  plan: TripPlan;
-  travelerName: string;
-  onResolve: (id: string, approve: boolean, note?: string) => void | Promise<unknown>;
-}) {
-  const total = (plan.flight?.opt.price ?? 0) + (plan.hotel?.opt.price ?? 0);
-  const allIn = (plan.flight?.inPolicy ?? true) && (plan.hotel?.inPolicy ?? true);
-  return (
-    <div className="rounded-xl border border-amber-200 bg-white p-3">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="min-w-0">
-          <p className="text-sm font-semibold text-slate-800">
-            {travelerName} · {plan.destination}
-          </p>
-          <p className="text-xs text-slate-400">
-            {dateRange(plan.startDate, plan.endDate)} · {money(total)} ·{' '}
-            {allIn ? 'all in policy' : 'has out-of-policy items'}
-          </p>
-        </div>
-        <div className="flex gap-2">
-          <Button size="sm" onClick={() => onResolve(plan.id, true)}>
-            Approve &amp; book
-          </Button>
-          <Button size="sm" variant="outline" onClick={() => onResolve(plan.id, false)}>
-            Decline
-          </Button>
-        </div>
-      </div>
-      <div className="mt-2 grid gap-1 text-xs text-slate-500 sm:grid-cols-2">
-        <span className="inline-flex items-center gap-1">
-          <Plane className="h-3.5 w-3.5" /> {plan.flight?.opt.title}
-        </span>
-        <span className="inline-flex items-center gap-1">
-          <Building className="h-3.5 w-3.5" /> {plan.hotel?.opt.title}
-        </span>
-      </div>
-    </div>
-  );
-}
-
-function MyPlanRow({ plan }: { plan: TripPlan }) {
-  const total = (plan.flight?.opt.price ?? 0) + (plan.hotel?.opt.price ?? 0);
-  const label =
-    plan.status === 'booked'
-      ? 'Booked'
-      : plan.status === 'pending_approval'
-        ? 'Pending approval'
-        : plan.status === 'declined'
-          ? 'Declined'
-          : plan.status === 'needs_reconfirm'
-            ? 'Needs re-confirm'
-            : 'Planning';
-  const color =
-    plan.status === 'booked' ? 'green' : plan.status === 'declined' ? 'red' : 'amber';
-  return (
-    <div className="rounded-xl border border-slate-200 bg-white p-3">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <p className="flex items-center gap-2 text-sm font-semibold text-slate-800">
-            Trip to {plan.destination} <Badge color={color}>{label}</Badge>
-          </p>
-          <p className="text-xs text-slate-400">
-            {dateRange(plan.startDate, plan.endDate)} · {money(total)} ·{' '}
-            {num(
-              (plan.flight ? 1 : 0) + (plan.hotel ? 1 : 0)
-            )}{' '}
-            legs
-          </p>
-        </div>
-        {plan.status === 'booked' && (
-          <div className="text-right text-xs text-slate-500">
-            {plan.flight?.confirmation && (
-              <p>
-                <span className="inline-flex items-center gap-1">
-                  <Sparkles className="h-3 w-3 text-brand-dark" /> Flight {plan.flight.confirmation}
-                </span>
-              </p>
-            )}
-            {plan.hotel?.confirmation && <p>Hotel {plan.hotel.confirmation}</p>}
-          </div>
-        )}
-      </div>
-      {plan.status === 'declined' && plan.reviewNote && (
-        <p className="mt-1 text-xs text-red-600">Manager: {plan.reviewNote}</p>
-      )}
     </div>
   );
 }
