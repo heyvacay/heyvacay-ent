@@ -190,7 +190,8 @@ export type PolicyChange =
   | { kind: 'remove'; id: string }
   | { kind: 'companyMode'; mode: BookingApprovalMode }
   | { kind: 'userMode'; userId: string; mode: BookingApprovalMode | 'default' }
-  | { kind: 'deptMode'; dept: string; mode: BookingApprovalMode | 'default' };
+  | { kind: 'deptMode'; dept: string; mode: BookingApprovalMode | 'default' }
+  | { kind: 'expenseSettings'; patch: Partial<ExpenseSettings> };
 
 export interface PolicyChangeRequest {
   id: string;
@@ -435,6 +436,70 @@ export interface Expense {
   reimbursable?: boolean;
   /** How the underlying charge was paid. */
   paidWith?: 'company' | 'personal';
+  // --- itemized expenses (see src/lib/expenseRules.ts) ---
+  /** Every item on the receipt — scanned (OCR) or entered by hand. */
+  lineItems?: ExpenseLineItem[];
+  /** Receipt tax, tip and other charges (+) / discounts (−). */
+  tax?: number;
+  tip?: number;
+  adjustments?: number;
+  /** The receipt's own printed subtotal, when the scanner read one. */
+  receiptSubtotal?: number;
+  /** ISO 4217 currency printed on the receipt (when not USD). */
+  currency?: string;
+  /** Explanation for the whole bill — rendered in red to approvers. */
+  explanation?: string;
+  /** Where the money was spent (drives the city expense policy). */
+  city?: string;
+  /** Lodging only: nights covered, for the per-night city cap. */
+  nights?: number;
+  /** How it was entered, and which OCR read it. */
+  source?: 'scan' | 'manual';
+  scanSource?: 'veryfi' | 'ocr' | 'none';
+  /** Overall OCR confidence (0–1) when scanned. */
+  scanConfidence?: number;
+  /** Receipt file metadata (image or PDF). */
+  receiptName?: string;
+  receiptKind?: 'image' | 'pdf';
+  submittedAt?: string;
+  /** Set when a company rule (or a matched pre-approval) approved it. */
+  autoApproved?: ExpenseAutoApproval;
+  /** The pre-approval this expense was matched to. */
+  preApprovalId?: string;
+  reviewedById?: string;
+  reviewedAt?: string;
+  /** Status trail (submitted → approved/rejected → reimbursed). */
+  history?: ExpenseEvent[];
+}
+
+/** One item on an itemized expense. */
+export interface ExpenseLineItem {
+  id: string;
+  description: string;
+  quantity: number;
+  unitPrice: number;
+  /** Line total (normally quantity × unitPrice; scanned totals are kept as read). */
+  total: number;
+  /** OCR confidence 0–1 for this line, when scanned. */
+  confidence?: number;
+  /** Employee's explanation for this line — rendered in red. */
+  explanation?: string;
+}
+
+export interface ExpenseAutoApproval {
+  /** Plain-English rule that approved it, e.g. "In policy and under $75". */
+  rule: string;
+  kind: 'policy' | 'pre_approval';
+  at: string;
+  preApprovalId?: string;
+}
+
+export interface ExpenseEvent {
+  at: string;
+  kind: 'submitted' | 'auto_approved' | 'approved' | 'rejected' | 'reimbursed';
+  byId?: string;
+  byName?: string;
+  note?: string;
 }
 
 export type PointsBucket = 'self' | 'booker';
@@ -683,6 +748,13 @@ export interface AppState {
   policies: Policy[];
   bookings: Booking[];
   expenses: Expense[];
+  /** Company expense policy: itemization, explanations, scan, auto-approval,
+   *  per-diems & city rules. Optional — defaulted by getExpenseSettings(). */
+  expenseSettings?: ExpenseSettings;
+  /** Employee requests to pre-approve a future expense. */
+  expensePreApprovals?: ExpensePreApproval[];
+  /** In-progress (autosaved) expenses, resumable on any device. */
+  expenseDrafts?: ExpenseDraft[];
   points: PointsEntry[];
   integrations: Integration[];
   billing?: Billing;
@@ -706,4 +778,128 @@ export interface AppState {
   checkoutFields?: CheckoutField[];
   /** who is signed in for the demo */
   activeUserId: string;
+}
+
+/* ------------------------------------------------------------------ */
+/* Expense policy, pre-approvals & drafts                              */
+/* ------------------------------------------------------------------ */
+
+/** Daily allowance used for city-based expense caps. */
+export interface PerDiem {
+  meals: number;
+  lodging: number;
+  incidentals: number;
+}
+
+/** A special expense rule for one city (overrides its tier). */
+export interface ExpenseCityRule {
+  id: string;
+  city: string;
+  meals?: number;
+  lodging?: number;
+  incidentals?: number;
+  /** Auto-approve in-policy expenses in this city up to $X (overrides the company limit). */
+  autoApproveUpTo?: number;
+  note?: string;
+}
+
+export interface ExpenseSettings {
+  /** Manual entry: must employees enter every item? */
+  itemization: 'optional' | 'required';
+  /** When required: only for bills over $X (null/undefined = every bill). */
+  itemizeOver?: number | null;
+  /** Receipts must be scanned (no plain photo/PDF attach). */
+  requireScan: boolean;
+  explanations: {
+    /** Any single item over $X needs an explanation. */
+    itemOver?: number | null;
+    /** Any bill over $X needs an explanation. */
+    billOver?: number | null;
+    /** Always require a bill explanation for these categories. */
+    categories: ExpenseCategory[];
+    /** Require an explanation when an expense is flagged out of policy. */
+    outOfPolicy: boolean;
+  };
+  autoApprove: {
+    enabled: boolean;
+    /** Auto-approve fully in-policy expenses up to $X. */
+    maxAmount: number;
+    /** Per-category limit overrides (null = never auto-approve this category). */
+    categoryMax?: Partial<Record<ExpenseCategory, number | null>>;
+    /** Only auto-approve when a receipt is attached. */
+    requireReceipt: boolean;
+    /** Auto-approve expenses that match an approved pre-approval. */
+    matchPreApprovals: boolean;
+    /** How far over the pre-approved estimate still matches (percent). */
+    tolerancePct: number;
+  };
+  /** Standard and high-cost city per-diems. */
+  perDiem: { standard: PerDiem; high: PerDiem };
+  /** Cities that use the high-cost per-diem. */
+  highCostCities: string[];
+  /** Special per-city rules. */
+  cityRules: ExpenseCityRule[];
+}
+
+export type PreApprovalStatus = 'pending' | 'approved' | 'declined' | 'cancelled';
+
+/** An employee asking their manager to OK an expense before they spend it. */
+export interface ExpensePreApproval {
+  id: string;
+  userId: string;
+  category: ExpenseCategory;
+  /** Merchant / what it's for, e.g. "Team dinner at Nobu". */
+  description: string;
+  merchant?: string;
+  city?: string;
+  estimate: number;
+  startDate: string;
+  endDate: string;
+  reason: string;
+  status: PreApprovalStatus;
+  createdAt: string;
+  decidedAt?: string;
+  decidedById?: string;
+  decidedByName?: string;
+  managerNote?: string;
+  /** Set once an expense is matched (and auto-approved) against it. */
+  usedByExpenseId?: string;
+  usedAt?: string;
+}
+
+/** The editable fields of an expense being written (also the draft payload). */
+export interface ExpenseDraftData {
+  merchant: string;
+  category: ExpenseCategory;
+  /** Bill total as typed (string so partial input survives autosave). */
+  amount: string;
+  date: string;
+  city: string;
+  nights: string;
+  tripId: string;
+  note: string;
+  explanation: string;
+  showBillExplanation: boolean;
+  itemize: boolean;
+  lineItems: ExpenseLineItem[];
+  tax: string;
+  tip: string;
+  adjustments: string;
+  receiptSubtotal?: number;
+  currency?: string;
+  receiptImage?: string;
+  receiptName?: string;
+  receiptKind?: 'image' | 'pdf';
+  hasReceipt: boolean;
+  source: 'scan' | 'manual';
+  scanSource?: 'veryfi' | 'ocr' | 'none';
+  scanConfidence?: number;
+  paidWith?: 'company' | 'personal';
+}
+
+export interface ExpenseDraft {
+  id: string;
+  userId: string;
+  updatedAt: string;
+  data: ExpenseDraftData;
 }

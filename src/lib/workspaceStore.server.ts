@@ -24,6 +24,8 @@ import type {
   Booking,
   Budget,
   Expense,
+  ExpenseDraft,
+  ExpensePreApproval,
   PointsEntry,
   Policy,
   PolicyChangeRequest,
@@ -48,6 +50,8 @@ const COLLECTIONS = [
   'points',
   'tripPlans',
   'policyChangeRequests',
+  'expensePreApprovals',
+  'expenseDrafts',
 ] as const;
 type CollectionField = (typeof COLLECTIONS)[number];
 
@@ -61,6 +65,8 @@ const SK_PREFIX: Record<CollectionField, string> = {
   points: 'points',
   tripPlans: 'tripplan',
   policyChangeRequests: 'pcr',
+  expensePreApprovals: 'expreq',
+  expenseDrafts: 'expdraft',
 };
 const PREFIX_TO_FIELD: Record<string, CollectionField> = Object.fromEntries(
   Object.entries(SK_PREFIX).map(([field, prefix]) => [prefix, field as CollectionField])
@@ -77,6 +83,7 @@ interface SettingsRecord {
   history: AppState['history'];
   departmentApprovalModes?: AppState['departmentApprovalModes'];
   guestBookingMode?: AppState['guestBookingMode'];
+  expenseSettings?: AppState['expenseSettings'];
   integrations: AppState['integrations'];
   activeUserId: string;
   role: Role;
@@ -153,6 +160,7 @@ function toRows(companyId: string, data: WorkspaceData): Row[] {
     history: state.history,
     departmentApprovalModes: state.departmentApprovalModes,
     guestBookingMode: state.guestBookingMode,
+    expenseSettings: state.expenseSettings,
     integrations: state.integrations,
     activeUserId: state.activeUserId,
     role,
@@ -183,6 +191,8 @@ function fromRows(rows: Row[]): WorkspaceData | null {
     points: [],
     tripPlans: [],
     policyChangeRequests: [],
+    expensePreApprovals: [],
+    expenseDrafts: [],
   };
   for (const r of rows) {
     if (r.sk === SETTINGS_SK) continue;
@@ -208,6 +218,9 @@ function fromRows(rows: Row[]): WorkspaceData | null {
     guestBookingMode: settings.guestBookingMode,
     policyChangeRequests: collections.policyChangeRequests as PolicyChangeRequest[],
     tripPlans: collections.tripPlans as TripPlan[],
+    expenseSettings: settings.expenseSettings,
+    expensePreApprovals: collections.expensePreApprovals as ExpensePreApproval[],
+    expenseDrafts: collections.expenseDrafts as ExpenseDraft[],
     activeUserId: settings.activeUserId,
   };
   return { state, role: settings.role || 'admin' };

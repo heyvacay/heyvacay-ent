@@ -12,6 +12,7 @@ import {
 import { money, dateRange } from '@/lib/format';
 import { Shield, Check, BookingTypeIcon } from '@/components/icons';
 import { PlanApprovalRow } from '@/components/app/TripPlanRows';
+import { PreApprovalQueue, usePendingPreApprovals } from '@/components/app/expenses/PreApprovals';
 
 export default function ApprovalsPage() {
   const { state, userById, resolvePlanLive } = useStore();
@@ -25,7 +26,9 @@ export default function ApprovalsPage() {
     (p.flight?.opt.price ?? 0) + (p.hotel?.opt.price ?? 0);
   const awaiting =
     trips.reduce((s, b) => s + b.price, 0) + packages.reduce((s, p) => s + packageTotal(p), 0);
-  const clear = trips.length === 0 && packages.length === 0;
+  // Expense pre-approval requests (employees asking before they spend).
+  const preApprovals = usePendingPreApprovals();
+  const clear = trips.length === 0 && packages.length === 0 && preApprovals.length === 0;
 
   return (
     <div>
@@ -48,6 +51,11 @@ export default function ApprovalsPage() {
         </div>
       ) : (
         <div className="mt-8 space-y-8">
+          <PreApprovalQueue
+            title="Expense pre-approvals"
+            sub="Employees asking before they spend. Approve, and the matching expense is auto-approved when it comes in."
+          />
+
           {packages.length > 0 && (
             <section>
               <h2 className="mb-3 font-display text-lg font-bold text-slate-900">

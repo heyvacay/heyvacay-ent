@@ -35,7 +35,19 @@ import type {
   TripPlan,
   User,
   LiveBookingContext,
+  ExpenseAutoApproval,
+  ExpenseDraft,
+  ExpensePreApproval,
+  ExpenseSettings,
 } from './types';
+import {
+  DEFAULT_EXPENSE_SETTINGS,
+  decideAutoApproval,
+  findPreApprovalMatch,
+  getExpenseSettings,
+  preApprovalRef,
+  reconcile,
+} from './expenseRules';
 import { SEED } from './seed';
 import { autoBookOnApproval, type AutoBookResult } from './approvalBooking';
 import { uid, todayISO, money, dateRange } from './format';
@@ -74,9 +86,20 @@ function mergeLoaded(s: AppState): AppState {
     ...savedIntegrations,
     ...SEED.integrations.filter((i) => !savedIds.has(i.id)),
   ];
+  // Expenses v2: a demo workspace saved before itemized expenses existed gets
+  // the new demo expenses/pre-approvals once (no expenseSettings = predates it).
+  // Real companies never inherit demo records.
+  const expenseBackfill = !s.expenseSettings && s.company?.id === SEED.company.id;
+  const savedExpenseIds = new Set((s.expenses ?? []).map((e) => e.id));
   return {
     ...SEED,
     ...s,
+    expenses: expenseBackfill
+      ? [...SEED.expenses.filter((e) => !savedExpenseIds.has(e.id)), ...(s.expenses ?? [])]
+      : s.expenses ?? SEED.expenses,
+    expenseSettings: s.expenseSettings ?? (expenseBackfill ? SEED.expenseSettings : undefined),
+    expensePreApprovals: s.expensePreApprovals ?? (expenseBackfill ? SEED.expensePreApprovals : []),
+    expenseDrafts: s.expenseDrafts ?? [],
     integrations,
     billing: s.billing ?? SEED.billing,
     accountingMap: s.accountingMap ?? SEED.accountingMap,
@@ -130,6 +153,8 @@ function reconcileRemote(local: AppState, remote: AppState): AppState {
     points: keepLocalOnly(remote.points, local.points) ?? remote.points,
     policyChangeRequests: keepLocalOnly(remote.policyChangeRequests, local.policyChangeRequests),
     tripPlans: keepLocalOnly(remote.tripPlans, local.tripPlans),
+    expensePreApprovals: keepLocalOnly(remote.expensePreApprovals, local.expensePreApprovals),
+    expenseDrafts: keepLocalOnly(remote.expenseDrafts, local.expenseDrafts),
   });
 }
 
@@ -196,6 +221,9 @@ function freshSeed(): AppState {
     points: [],
     tripPlans: [],
     budgets: [],
+    expenseSettings: DEFAULT_EXPENSE_SETTINGS,
+    expensePreApprovals: [],
+    expenseDrafts: [],
   };
 }
 
@@ -234,6 +262,9 @@ function seedAccount(ctx: { id?: string; name: string; domain: string }): AppSta
     budgets: [],
     tripPlans: [],
     policyChangeRequests: [],
+    expenseSettings: DEFAULT_EXPENSE_SETTINGS,
+    expensePreApprovals: [],
+    expenseDrafts: [],
     // A brand-new company has no history yet — don't inherit the demo's seeded
     // 6-month savings curve, or analytics would show spend/savings with zero
     // bookings. Reports derive the monthly series from real bookings anyway.
@@ -475,6 +506,26 @@ export interface StoreApi {
   markExpenseUnsynced: (id: string) => void;
   syncAllApproved: () => void;
   reset: () => void;
+  // --- expenses v2: itemized, drafts, pre-approvals, auto-approval ---
+  /** Company expense policy with every field defaulted. */
+  expenseSettings: ExpenseSettings;
+  /** Change expense policy (team admins' edits go to a super admin for approval). */
+  updateExpenseSettings: (patch: Partial<ExpenseSettings>, summary: string) => 'applied' | 'requested';
+  /** Create/replace an autosaved draft. */
+  saveExpenseDraft: (draft: ExpenseDraft) => void;
+  deleteExpenseDraft: (id: string) => void;
+  /** Submit a full (itemized) expense; runs pre-approval matching + auto-approval. */
+  submitItemizedExpense: (
+    expense: Omit<Expense, 'id' | 'status'> & { id?: string },
+    draftId?: string
+  ) => { id: string; autoApproved?: ExpenseAutoApproval };
+  /** Manager decision (approve / reject with note / mark reimbursed), recorded in the trail. */
+  reviewExpense: (id: string, status: 'approved' | 'rejected' | 'reimbursed', note?: string) => void;
+  requestPreApproval: (
+    data: Omit<ExpensePreApproval, 'id' | 'status' | 'createdAt' | 'userId'> & { userId?: string }
+  ) => string;
+  decidePreApproval: (id: string, approve: boolean, note?: string) => void;
+  cancelPreApproval: (id: string) => void;
 }
 
 const Ctx = createContext<StoreApi | null>(null);
@@ -1248,6 +1299,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         else next[c.dept] = c.mode;
         return { ...s, departmentApprovalModes: next };
       }
+      case 'expenseSettings':
+        return { ...s, expenseSettings: { ...getExpenseSettings(s), ...c.patch } };
       default:
         return s;
     }
@@ -2147,6 +2200,184 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     }));
   }, []);
 
+  /* ---------------- expenses v2 ---------------- */
+
+  const expenseSettings = useMemo(() => getExpenseSettings(state), [state]);
+
+  const updateExpenseSettings: StoreApi['updateExpenseSettings'] = useCallback(
+    (patch, summary) => changePolicy({ kind: 'expenseSettings', patch }, summary),
+    [changePolicy]
+  );
+
+  const saveExpenseDraft: StoreApi['saveExpenseDraft'] = useCallback((draft) => {
+    setState((s) => {
+      const list = s.expenseDrafts ?? [];
+      const exists = list.some((d) => d.id === draft.id);
+      return {
+        ...s,
+        expenseDrafts: exists
+          ? list.map((d) => (d.id === draft.id ? draft : d))
+          : [draft, ...list],
+      };
+    });
+  }, []);
+
+  const deleteExpenseDraft: StoreApi['deleteExpenseDraft'] = useCallback((id) => {
+    setState((s) => ({
+      ...s,
+      expenseDrafts: (s.expenseDrafts ?? []).filter((d) => d.id !== id),
+    }));
+  }, []);
+
+  const submitItemizedExpense: StoreApi['submitItemizedExpense'] = useCallback(
+    (input, draftId) => {
+      const now = new Date().toISOString();
+      const id = input.id && input.id !== 'draft' ? input.id : uid('ex');
+      const actor = stateRef.current.users.find((u) => u.id === input.userId);
+      const base: Expense = {
+        ...input,
+        id,
+        status: 'submitted',
+        submittedAt: now,
+        history: [
+          { at: now, kind: 'submitted', byId: input.userId, byName: actor?.name },
+        ],
+      };
+      const decision = decideAutoApproval(base, stateRef.current, now);
+      const auto = decision.approval ?? undefined;
+      const expense: Expense = auto
+        ? {
+            ...base,
+            status: 'approved',
+            autoApproved: auto,
+            preApprovalId: auto.preApprovalId,
+            reviewNote: undefined,
+            history: [...(base.history ?? []), { at: now, kind: 'auto_approved', note: auto.rule }],
+          }
+        : base;
+      setState((s) => ({
+        ...s,
+        expenses: [expense, ...s.expenses.filter((e) => e.id !== id)],
+        expenseDrafts: draftId
+          ? (s.expenseDrafts ?? []).filter((d) => d.id !== draftId)
+          : s.expenseDrafts,
+        expensePreApprovals: auto?.preApprovalId
+          ? (s.expensePreApprovals ?? []).map((p) =>
+              p.id === auto.preApprovalId ? { ...p, usedByExpenseId: id, usedAt: now } : p
+            )
+          : s.expensePreApprovals,
+      }));
+      return { id, autoApproved: auto };
+    },
+    []
+  );
+
+  const reviewExpense: StoreApi['reviewExpense'] = useCallback(
+    (id, status, note) => {
+      const now = new Date().toISOString();
+      setState((s) => ({
+        ...s,
+        expenses: s.expenses.map((e) =>
+          e.id === id
+            ? {
+                ...e,
+                status,
+                reviewNote: status === 'reimbursed' ? e.reviewNote : note || e.reviewNote,
+                ...(status !== 'reimbursed'
+                  ? { reviewedById: activeUser.id, reviewedAt: now }
+                  : {}),
+                history: [
+                  ...(e.history ?? []),
+                  { at: now, kind: status, byId: activeUser.id, byName: activeUser.name, note },
+                ],
+              }
+            : e
+        ),
+      }));
+    },
+    [activeUser.id, activeUser.name]
+  );
+
+  const requestPreApproval: StoreApi['requestPreApproval'] = useCallback(
+    (data) => {
+      const id = uid('pa');
+      const req: ExpensePreApproval = {
+        ...data,
+        userId: data.userId ?? activeUser.id,
+        id,
+        status: 'pending',
+        createdAt: new Date().toISOString(),
+      };
+      setState((s) => ({ ...s, expensePreApprovals: [req, ...(s.expensePreApprovals ?? [])] }));
+      return id;
+    },
+    [activeUser.id]
+  );
+
+  const decidePreApproval: StoreApi['decidePreApproval'] = useCallback(
+    (id, approve, note) => {
+      const now = new Date().toISOString();
+      setState((s) => {
+        const list = s.expensePreApprovals ?? [];
+        const cur = list.find((p) => p.id === id);
+        if (!cur || cur.status !== 'pending') return s;
+        const decided: ExpensePreApproval = {
+          ...cur,
+          status: approve ? 'approved' : 'declined',
+          decidedAt: now,
+          decidedById: activeUser.id,
+          decidedByName: activeUser.name,
+          managerNote: note || undefined,
+        };
+        let expenses = s.expenses;
+        // An expense already submitted for this (still waiting on review) is
+        // matched the moment the manager approves in advance.
+        if (approve) {
+          const settings = getExpenseSettings(s);
+          const waiting = s.expenses.find(
+            (e) =>
+              e.status === 'submitted' &&
+              reconcile(e).ok &&
+              findPreApprovalMatch(e, [decided], settings)?.id === decided.id
+          );
+          if (waiting) {
+            decided.usedByExpenseId = waiting.id;
+            decided.usedAt = now;
+            const rule = `Matched pre-approval #${preApprovalRef(decided)} (approved by ${activeUser.name})`;
+            expenses = s.expenses.map((e) =>
+              e.id === waiting.id
+                ? {
+                    ...e,
+                    status: 'approved' as const,
+                    preApprovalId: decided.id,
+                    autoApproved: { kind: 'pre_approval' as const, rule, at: now, preApprovalId: decided.id },
+                    history: [...(e.history ?? []), { at: now, kind: 'auto_approved' as const, note: rule }],
+                  }
+                : e
+            );
+          }
+        }
+        return {
+          ...s,
+          expenses,
+          expensePreApprovals: list.map((p) => (p.id === id ? decided : p)),
+        };
+      });
+    },
+    [activeUser.id, activeUser.name]
+  );
+
+  const cancelPreApproval: StoreApi['cancelPreApproval'] = useCallback((id) => {
+    setState((s) => ({
+      ...s,
+      expensePreApprovals: (s.expensePreApprovals ?? []).map((p) =>
+        p.id === id && (p.status === 'pending' || (p.status === 'approved' && !p.usedByExpenseId))
+          ? { ...p, status: 'cancelled' as const }
+          : p
+      ),
+    }));
+  }, []);
+
   const setActiveUser = useCallback((id: string) => {
     setState((s) => ({ ...s, activeUserId: id }));
   }, []);
@@ -2252,6 +2483,15 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     markExpenseUnsynced,
     syncAllApproved,
     reset,
+    expenseSettings,
+    updateExpenseSettings,
+    saveExpenseDraft,
+    deleteExpenseDraft,
+    submitItemizedExpense,
+    reviewExpense,
+    requestPreApproval,
+    decidePreApproval,
+    cancelPreApproval,
   };
 
   if (!hydrated) {
