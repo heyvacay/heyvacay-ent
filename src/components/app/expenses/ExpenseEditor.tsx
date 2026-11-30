@@ -1,5 +1,6 @@
 'use client';
 
+import { MoneyInput } from '@/components/app/MoneyInput';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useStore } from '@/lib/store';
 import { Button, Field, Input, Select, cn } from '@/components/app/ui';
@@ -416,21 +417,16 @@ export function ExpenseEditor({
                   : undefined
             }
           >
-            <div className="relative">
-              <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-sm text-slate-400">
-                $
-              </span>
-              <Input
-                inputMode="decimal"
-                value={data.amount}
-                onChange={(e) => {
-                  setAmountTouched(true);
-                  set({ amount: e.target.value.replace(/[^0-9.,]/g, '') });
-                }}
-                placeholder="0.00"
-                className="pl-7 font-semibold tabular-nums"
-              />
-            </div>
+            <MoneyInput
+              decimals
+              value={data.amount === '' ? '' : parseAmount(data.amount)}
+              onValueChange={(n) => {
+                setAmountTouched(true);
+                set({ amount: n === undefined ? '' : String(n) });
+              }}
+              placeholder="0.00"
+              className="font-semibold"
+            />
           </Field>
           <Field label="Category">
             <Select

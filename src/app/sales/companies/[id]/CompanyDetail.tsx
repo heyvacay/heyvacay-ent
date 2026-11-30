@@ -1,5 +1,6 @@
 'use client';
 
+import { MoneyInput } from '@/components/app/MoneyInput';
 import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
@@ -1060,10 +1061,9 @@ function DealsTab({
             <Input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
           </Field>
           <Field label="Value (ACV)">
-            <Input
-              type="number"
+            <MoneyInput
               value={form.value}
-              onChange={(e) => setForm({ ...form, value: Number(e.target.value) })}
+              onValueChange={(n) => setForm({ ...form, value: n ?? 0 })}
             />
           </Field>
           <Field label="Stage">

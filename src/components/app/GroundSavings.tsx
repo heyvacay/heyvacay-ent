@@ -165,11 +165,6 @@ function OptionCard({
           : 'border-slate-200 bg-slate-50 dark:border-white/10 dark:bg-white/5'
       )}
     >
-      {best && (
-        <span className="absolute right-2 top-2 rounded-full bg-emerald-600 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-white">
-          Cheaper
-        </span>
-      )}
       <div className="flex items-center gap-2">
         <span
           className={cn(
@@ -184,7 +179,14 @@ function OptionCard({
           <p className="text-[11px] text-slate-400">{sub}</p>
         </div>
       </div>
-      <p className="mt-2 text-xl font-bold text-slate-900 dark:text-white">{money(total)}</p>
+      <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1">
+        <p className="text-xl font-bold text-slate-900 dark:text-white">{money(total)}</p>
+        {best && (
+          <span className="rounded-full bg-emerald-600 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-white">
+            Cheaper
+          </span>
+        )}
+      </div>
     </div>
   );
 }

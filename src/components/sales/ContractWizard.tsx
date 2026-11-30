@@ -283,17 +283,12 @@ export function ContractWizard({
                   />
                 </Field>
                 <Field label="Contract value (ACV)">
-                  <Input
-                    type="number"
-                    value={value}
-                    onChange={(e) => setValue(Number(e.target.value))}
-                  />
+                  <MoneyInput value={value} onValueChange={(n) => setValue(n ?? 0)} />
                 </Field>
                 <Field label="Minimum annual spend">
-                  <Input
-                    type="number"
+                  <MoneyInput
                     value={terms.minimumSpend}
-                    onChange={(e) => set('minimumSpend', Number(e.target.value))}
+                    onValueChange={(n) => set('minimumSpend', n ?? 0)}
                   />
                 </Field>
                 <Field label="Payment terms">

@@ -47,7 +47,9 @@ const toRaw = (v: NumberFieldProps['value'], decimals: boolean): string =>
   v === '' || v === null || v === undefined || Number.isNaN(Number(v))
     ? ''
     : decimals
-      ? String(Math.round(Number(v) * 100) / 100)
+      ? Number.isInteger(Number(v))
+        ? String(Number(v))
+        : (Math.round(Number(v) * 100) / 100).toFixed(2)
       : String(Math.round(Number(v)));
 
 export function NumberField({

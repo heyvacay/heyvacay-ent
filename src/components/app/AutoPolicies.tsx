@@ -1,5 +1,6 @@
 'use client';
 
+import { MoneyInput } from './MoneyInput';
 import { useMemo, useState } from 'react';
 import Link from 'next/link';
 import { Lock as LucideLock, Undo2, Wand2, Scale, ShieldCheck, ArrowRight as LucideArrow } from 'lucide-react';
@@ -537,17 +538,11 @@ export function AutoPolicySetupStep({
         <span className="mb-1.5 block text-sm font-medium text-slate-700 dark:text-slate-200">
           Company annual budget <span className="font-normal text-slate-400">(optional)</span>
         </span>
-        <span className="flex items-center gap-2">
-          <span className="text-sm text-slate-400">$</span>
-          <input
-            type="number"
-            min={0}
-            value={budget}
-            onChange={(e) => onBudget(e.target.value)}
-            placeholder="250000"
-            className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-900 outline-none focus:border-brand focus:ring-2 focus:ring-brand/20"
-          />
-        </span>
+        <MoneyInput
+          value={budget === '' ? '' : Number(budget)}
+          onValueChange={(n) => onBudget(n === undefined ? '' : String(n))}
+          placeholder="250,000"
+        />
       </label>
 
       <p className="mt-6 flex items-center gap-2 text-sm font-semibold text-slate-800 dark:text-slate-100">

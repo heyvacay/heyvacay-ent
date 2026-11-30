@@ -1,11 +1,11 @@
 'use client';
 
+import { MoneyInput } from '@/components/app/MoneyInput';
 import { useState } from 'react';
 import { useStore } from '@/lib/store';
 import {
   Button,
   Card,
-  Input,
   PageHeader,
   ProgressBar,
   StatCard,
@@ -61,18 +61,16 @@ function BudgetRow({
         </div>
         {editing ? (
           <div className="flex items-center gap-2">
-            <span className="text-sm text-slate-400">$</span>
-            <Input
-              type="number"
-              value={draft}
-              onChange={(e) => setDraft(e.target.value)}
+            <MoneyInput
+              value={draft === '' ? '' : Number(draft)}
+              onValueChange={(n) => setDraft(n === undefined ? '' : String(n))}
               onKeyDown={(e) => {
                 if (e.key === 'Enter') save();
                 if (e.key === 'Escape') setEditing(false);
               }}
               autoFocus
               placeholder="0"
-              className="w-32"
+              wrapperClassName="w-36"
             />
             <Button
               size="sm"

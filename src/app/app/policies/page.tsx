@@ -1,5 +1,6 @@
 'use client';
 
+import { MoneyInput, NumberField } from '@/components/app/MoneyInput';
 import { useMemo, useState } from 'react';
 import { useStore } from '@/lib/store';
 import { Button, Card, Input, PageHeader, Select, cn } from '@/components/app/ui';
@@ -133,14 +134,11 @@ function NumInput({
   return (
     <span className="inline-flex items-center gap-1 align-middle">
       {prefix && <span className="text-slate-500">{prefix}</span>}
-      <input
-        type="number"
+      <NumberField
         value={value}
-        onChange={(e) => onChange(Number(e.target.value))}
-        className={cn(
-          width,
-          'rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-center text-sm font-semibold text-slate-900 outline-none focus:border-brand focus:ring-2 focus:ring-brand/25'
-        )}
+        onValueChange={(n) => onChange(n ?? 0)}
+        wrapperClassName={width}
+        className="px-2 py-1.5 text-center font-semibold focus:ring-brand/25"
       />
       {suffix && <span className="text-slate-500">{suffix}</span>}
     </span>
@@ -963,15 +961,11 @@ export default function PoliciesPage() {
           <div className="mt-4 flex flex-wrap items-center gap-4">
             <label className="flex flex-wrap items-center gap-2 whitespace-nowrap text-sm text-slate-700 dark:text-slate-200">
               Rides over
-              <span className="text-slate-400">$</span>
-              <Input
-                type="number"
-                className="w-28"
+              <MoneyInput
+                wrapperClassName="w-28"
                 value={ridePolicy.maxFare ?? ''}
                 placeholder="none"
-                onChange={(e) =>
-                  patchRidePolicy({ maxFare: e.target.value ? Math.max(0, Number(e.target.value)) : undefined })
-                }
+                onValueChange={(n) => patchRidePolicy({ maxFare: n === undefined ? undefined : Math.max(0, n) })}
               />
               <span>need approval</span>
             </label>

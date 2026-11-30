@@ -1,5 +1,6 @@
 'use client';
 
+import { MoneyInput } from '@/components/app/MoneyInput';
 import { useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useStore } from '@/lib/store';
@@ -119,18 +120,12 @@ export function PreApprovalRequestModal({ onClose }: { onClose: () => void }) {
           </Select>
         </Field>
         <Field label="Estimated amount">
-          <div className="relative">
-            <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-sm text-slate-400">
-              $
-            </span>
-            <Input
-              inputMode="decimal"
-              value={f.estimate}
-              onChange={(e) => setF({ ...f, estimate: e.target.value.replace(/[^0-9.,]/g, '') })}
-              placeholder="0.00"
-              className="pl-7"
-            />
-          </div>
+          <MoneyInput
+            decimals
+            value={f.estimate === '' ? '' : parseAmount(f.estimate)}
+            onValueChange={(n) => setF({ ...f, estimate: n === undefined ? '' : String(n) })}
+            placeholder="0.00"
+          />
         </Field>
         <div className="sm:col-span-2">
           <Field label="What is it for?">
