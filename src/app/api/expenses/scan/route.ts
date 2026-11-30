@@ -19,8 +19,9 @@ export async function GET() {
 
 /**
  * Receipt OCR. The client sends the photographed / uploaded receipt as a data
- * URL; we return the merchant, amount, date and a best-guess category to
- * autopopulate the expense form.
+ * URL; we return the merchant, total, date, category AND every line item
+ * (description, quantity, unit price, line total, per-line confidence) plus
+ * subtotal / tax / tip, so the expense is itemized automatically.
  *
  * When a receipt-OCR provider is configured (RECEIPT_OCR_*), we proxy it with
  * the same keys-live-in-the-backend pattern as the rest of the app. Without a
@@ -46,6 +47,123 @@ function hash(s: string): number {
     h = Math.imul(h, 16777619);
   }
   return Math.abs(h >>> 0);
+}
+
+/** Our expense categories — sent to Veryfi so it categorizes into them directly. */
+const CATEGORIES = ['Meals', 'Ground transport', 'Lodging', 'Airfare', 'Supplies', 'Other'];
+
+/** Map whatever category Veryfi returns onto ours. */
+function mapCategory(raw: unknown): string {
+  const c = String(raw ?? '').toLowerCase();
+  const exact = CATEGORIES.find((x) => x.toLowerCase() === c);
+  if (exact) return exact;
+  if (/meal|food|restaurant|dining|entertain|coffee|bar/.test(c)) return 'Meals';
+  if (/taxi|uber|lyft|ride|car|parking|fuel|gas|transport|train|rail|toll|mileage/.test(c)) return 'Ground transport';
+  if (/hotel|lodg|accommod/.test(c)) return 'Lodging';
+  if (/air|flight/.test(c)) return 'Airfare';
+  if (/office|suppl|equipment|software|computer/.test(c)) return 'Supplies';
+  return 'Other';
+}
+
+/**
+ * Veryfi returns plain values, or — with confidence_details on — objects like
+ * { value, score, ocr_score }. Read either shape.
+ */
+function val(x: unknown): unknown {
+  if (x && typeof x === 'object' && 'value' in (x as Record<string, unknown>))
+    return (x as Record<string, unknown>).value;
+  return x;
+}
+function score(x: unknown): number | undefined {
+  if (x && typeof x === 'object') {
+    const o = x as Record<string, unknown>;
+    const s = Number(o.score ?? o.ocr_score);
+    if (Number.isFinite(s) && s > 0) return Math.min(1, s);
+  }
+  return undefined;
+}
+const numOrNull = (x: unknown): number | null => {
+  const v = val(x);
+  if (v === null || v === undefined || v === '') return null;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : null;
+};
+const r2 = (n: number) => Math.round(n * 100) / 100;
+
+export interface ScannedLine {
+  description: string;
+  quantity: number;
+  unitPrice: number;
+  total: number;
+  confidence?: number;
+}
+
+/** Turn a Veryfi document into our itemized scan result. */
+function fromVeryfi(d: Record<string, unknown>) {
+  const vendor = (val(d.vendor) ?? {}) as Record<string, unknown>;
+  const merchant = String(val(vendor.name) ?? val(vendor.raw_name) ?? '').trim();
+  const total = numOrNull(d.total);
+  const subtotal = numOrNull(d.subtotal);
+  const tax = numOrNull(d.tax);
+  const tip = numOrNull(d.tip);
+  // Other printed charges (+) and discounts (−) that sit between subtotal and total.
+  const extras = ['shipping', 'insurance', 'service_charge', 'fees', 'rounding']
+    .map((k) => numOrNull(d[k]) ?? 0)
+    .reduce((s, n) => s + n, 0);
+  const discount = Math.abs(numOrNull(d.discount) ?? 0);
+
+  const rawLines = Array.isArray(d.line_items) ? (d.line_items as Record<string, unknown>[]) : [];
+  const lines: ScannedLine[] = [];
+  let lineDiscounts = 0;
+  for (const li of rawLines) {
+    const type = String(val(li.type) ?? '').toLowerCase();
+    const description = String(val(li.description) ?? val(li.text) ?? val(li.full_description) ?? '')
+      .replace(/\s+/g, ' ')
+      .trim();
+    const qtyRaw = numOrNull(li.quantity);
+    const quantity = qtyRaw && qtyRaw > 0 ? qtyRaw : 1;
+    const price = numOrNull(li.price);
+    let lineTotal = numOrNull(li.total);
+    if (lineTotal == null && price != null) lineTotal = r2(price * quantity);
+    if (lineTotal == null) continue; // nothing priced on this line — skip it
+    // Discount lines come back positive on some receipts; make them negative.
+    if (type === 'discount' && lineTotal > 0) lineTotal = -lineTotal;
+    if (type === 'discount') lineDiscounts += Math.abs(lineTotal);
+    const unitPrice = price != null ? price : r2(lineTotal / quantity);
+    const conf = [score(li.total), score(li.description), score(li.price)].filter(
+      (n): n is number => n != null
+    );
+    lines.push({
+      description: description || (type === 'discount' ? 'Discount' : 'Item'),
+      quantity,
+      unitPrice: r2(unitPrice),
+      total: r2(lineTotal),
+      confidence: conf.length ? Math.min(...conf) : undefined,
+    });
+  }
+  // A document-level discount that isn't already an item line becomes an adjustment.
+  const adjustments = r2(extras - (lineDiscounts > 0 ? 0 : discount));
+  const fieldConf = [score(d.total), score(vendor.name), score(d.date)].filter(
+    (n): n is number => n != null
+  );
+  const sum = r2(lines.reduce((s, l) => s + l.total, 0));
+  const computed = r2(sum + (tax ?? 0) + (tip ?? 0) + adjustments);
+  return {
+    merchant,
+    amount: total ?? 0,
+    total: total ?? 0,
+    subtotal,
+    tax,
+    tip,
+    adjustments: adjustments || null,
+    currency: String(val(d.currency_code) ?? 'USD') || 'USD',
+    date: String(val(d.date) ?? '').slice(0, 10) || new Date().toISOString().slice(0, 10),
+    category: mapCategory(val(d.category)),
+    lineItems: lines,
+    confidence: fieldConf.length ? Math.min(...fieldConf) : undefined,
+    /** Server-side cross-check, so the client can flag it before the user even looks. */
+    reconciled: lines.length > 0 && total != null ? Math.abs(computed - total) <= 0.02 : null,
+  };
 }
 
 export async function POST(req: Request) {
@@ -79,21 +197,20 @@ export async function POST(req: Request) {
         body: JSON.stringify({
           file_data: base64,
           file_name: body.filename || 'receipt.jpg',
+          // Accuracy over speed: full processing (no boost), per-field
+          // confidence scores, and our own category list.
+          boost_mode: false,
+          confidence_details: true,
+          categories: CATEGORIES,
+          auto_delete: false,
         }),
         cache: 'no-store',
       });
       if (res.ok) {
         const d = await res.json().catch(() => null);
-        const merchant = d?.vendor?.name ?? d?.vendor?.raw_name ?? '';
-        const amount = Number(d?.total) || 0;
-        if (merchant || amount) {
-          return NextResponse.json({
-            merchant,
-            amount,
-            date: (d?.date ?? '').slice(0, 10) || new Date().toISOString().slice(0, 10),
-            category: d?.category ?? 'Other',
-            source: 'veryfi',
-          });
+        const out = d && typeof d === 'object' ? fromVeryfi(d as Record<string, unknown>) : null;
+        if (out && (out.merchant || out.amount || out.lineItems.length)) {
+          return NextResponse.json({ ...out, source: 'veryfi' });
         }
         veryfiError = 'empty result';
       } else {
@@ -124,7 +241,11 @@ export async function POST(req: Request) {
             merchant: data.merchant ?? '',
             amount: Number(data.amount) || 0,
             date: data.date ?? new Date().toISOString().slice(0, 10),
-            category: data.category ?? 'Other',
+            category: mapCategory(data.category),
+            lineItems: Array.isArray(data.lineItems) ? data.lineItems : [],
+            subtotal: data.subtotal ?? null,
+            tax: data.tax ?? null,
+            tip: data.tip ?? null,
             source: 'ocr',
           });
         }
@@ -147,6 +268,9 @@ export async function POST(req: Request) {
     amount,
     date: d.toISOString().slice(0, 10),
     category: m.category,
+    // No OCR ran — never invent items. The client opens an empty itemized
+    // editor and asks the user to enter what's on the receipt.
+    lineItems: [],
     source: 'demo',
     veryfiError,
   });

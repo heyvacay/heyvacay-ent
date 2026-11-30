@@ -5,7 +5,8 @@ import { useStore } from '@/lib/store';
 import { Button, Card, Input, PageHeader, Select, cn } from '@/components/app/ui';
 import { CheckoutFieldsAdmin } from '@/components/app/CheckoutFieldsAdmin';
 import { CityPicker } from '@/components/app/CityPicker';
-import { Plane, Receipt, Shield, Check, Calendar, Users, CarTaxi, Building } from '@/components/icons';
+import { ExpensePolicySettings } from '@/components/app/expenses/ExpensePolicySettings';
+import { Plane, Shield, Check, Calendar, Users, CarTaxi, Building } from '@/components/icons';
 import {
   RIDE_TIERS,
   RIDE_TIER_LABEL,
@@ -23,7 +24,6 @@ import type {
   GuestBookingMode,
   Policy,
   PolicyAction,
-  PolicyType,
 } from '@/lib/types';
 
 const APPROVAL_MODES: { value: BookingApprovalMode; label: string; desc: string }[] = [
@@ -353,22 +353,6 @@ export default function PoliciesPage() {
       action: 'warn',
       enabled: true,
     });
-
-  // Expense policies (evaluated against submitted expenses in the Expenses view).
-  const EXPENSE_RULE_META: { type: PolicyType; label: string; unit: string; default: number; name: string }[] = [
-    { type: 'max_meal_daily', label: 'Meals over', unit: 'per person / day', default: 100, name: 'Meals cap' },
-    { type: 'max_dinner', label: 'Dinner over', unit: 'per person', default: 75, name: 'Dinner cap' },
-    { type: 'max_client_meal', label: 'Client meals over', unit: 'per person', default: 150, name: 'Client meal cap' },
-    { type: 'max_car_daily', label: 'Car rental over', unit: 'per day', default: 90, name: 'Car rental cap' },
-    { type: 'max_ground_transport', label: 'Taxi / rideshare over', unit: 'per ride', default: 60, name: 'Ground transport cap' },
-    { type: 'max_expense_other', label: 'Any other expense over', unit: '', default: 250, name: 'Other expense cap' },
-    { type: 'receipt_required_over', label: 'Receipt required over', unit: '', default: 25, name: 'Receipt required' },
-  ];
-  const expenseRules = state.policies.filter((p) =>
-    EXPENSE_RULE_META.some((m) => m.type === p.type)
-  );
-  const addExpenseRule = (m: { type: PolicyType; default: number; name: string }) =>
-    addPolicy({ name: m.name, type: m.type, value: m.default, action: 'warn', enabled: true });
 
   const setTiers = (tiers: FlightCabinTier[]) =>
     flight && updatePolicy(flight.id, { tiers });
@@ -933,49 +917,8 @@ export default function PoliciesPage() {
           )}
         </SectionCard>
 
-        {/* Expenses */}
-        <SectionCard
-          icon={<Receipt className="h-5 w-5" />}
-          title="Expenses"
-          sub="Caps for meals, dinners, client meals, car rentals and more. Submitted expenses are flagged in or out of policy for approvers."
-        >
-          {expenseRules.length === 0 && (
-            <p className="text-sm text-slate-400">No expense caps yet — add one below.</p>
-          )}
-          {expenseRules.map((r) => {
-            const meta = EXPENSE_RULE_META.find((m) => m.type === r.type);
-            return (
-              <Rule
-                key={r.id}
-                enabled={r.enabled}
-                onToggle={() => togglePolicy(r.id)}
-                action={r.action}
-                onAction={(a) => updatePolicy(r.id, { action: a })}
-              >
-                <span>{meta?.label ?? 'Expense over'}</span>
-                <NumInput
-                  prefix="$"
-                  value={Number(r.value)}
-                  onChange={(n) => updatePolicy(r.id, { value: n })}
-                />
-                {meta?.unit && <span className="text-slate-400">{meta.unit}</span>}
-                <button
-                  onClick={() => removePolicy(r.id)}
-                  className="ml-1 rounded-md px-2 py-1 text-xs font-medium text-red-500 hover:bg-red-50 hover:text-red-700"
-                >
-                  Remove
-                </button>
-              </Rule>
-            );
-          })}
-          <div className="flex flex-wrap gap-2 pt-1">
-            {EXPENSE_RULE_META.filter((m) => !expenseRules.some((r) => r.type === m.type)).map((m) => (
-              <Button key={m.type} variant="ghost" size="sm" onClick={() => addExpenseRule(m)}>
-                + {m.name}
-              </Button>
-            ))}
-          </div>
-        </SectionCard>
+        {/* Expenses — caps, auto-approval, city rules, itemization, explanations */}
+        <ExpensePolicySettings />
 
         <SectionCard
           icon={<CarTaxi className="h-4 w-4 text-brand-dark" />}

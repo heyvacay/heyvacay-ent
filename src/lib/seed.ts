@@ -2,11 +2,14 @@ import type {
   AppState,
   Booking,
   Expense,
+  ExpensePreApproval,
+  ExpenseSettings,
   Integration,
   InventoryOption,
   PointsEntry,
 } from './types';
 import { addDays, todayISO } from './format';
+import { demoReceiptSvg } from './demoReceipts';
 
 const T = todayISO();
 
@@ -188,7 +191,130 @@ const expenses: Expense[] = [
   { id: 'ex_3', userId: 'u_marcus', merchant: 'Carbone', category: 'Meals', amount: 188.0, date: addDays(T, -15), status: 'submitted', hasReceipt: true, tripId: 'bk_1', note: 'Client dinner — Acme' },
   { id: 'ex_4', userId: 'u_priya', merchant: 'Amazon', category: 'Supplies', amount: 76.2, date: addDays(T, -3), status: 'submitted', hasReceipt: false },
   { id: 'ex_5', userId: 'u_leo', merchant: 'Lyft', category: 'Ground transport', amount: 29.4, date: addDays(T, -1), status: 'submitted', hasReceipt: true },
+  // Itemized, scanned client lunch with explanations (awaiting review).
+  {
+    id: 'ex_6', userId: 'u_marcus', merchant: 'Le Bernardin', category: 'Meals', amount: 601.2,
+    date: addDays(T, -15), status: 'submitted', hasReceipt: true, tripId: 'bk_1', city: 'New York, NY',
+    note: 'Client lunch — Acme renewal', source: 'scan', scanSource: 'veryfi', scanConfidence: 0.96,
+    explanation: 'Closing lunch with Acme’s CFO and VP Ops (3 people incl. me). The $240k renewal was signed the same afternoon.',
+    lineItems: [
+      { id: 'li_6a', description: 'Chef’s tasting lunch', quantity: 3, unitPrice: 98, total: 294, confidence: 0.99 },
+      { id: 'li_6b', description: 'Sancerre 2021 (bottle)', quantity: 1, unitPrice: 135, total: 135, confidence: 0.81, explanation: 'Acme’s CFO picked the wine to toast the signed renewal — one bottle shared by the table.' },
+      { id: 'li_6c', description: 'Sparkling water', quantity: 2, unitPrice: 9, total: 18, confidence: 0.98 },
+      { id: 'li_6d', description: 'Espresso', quantity: 3, unitPrice: 6.5, total: 19.5, confidence: 0.97 },
+    ],
+    receiptSubtotal: 466.5, tax: 41.4, tip: 93.3,
+    receiptKind: 'image', receiptName: 'le-bernardin.jpg',
+    receiptImage: demoReceiptSvg({
+      merchant: 'Le Bernardin', address: '155 W 51st St, New York, NY', date: addDays(T, -15) + '  1:42 PM',
+      lines: [
+        { qty: 3, desc: 'Chef tasting lunch', total: 294 },
+        { qty: 1, desc: 'Sancerre 2021 btl', total: 135 },
+        { qty: 2, desc: 'Sparkling water', total: 18 },
+        { qty: 3, desc: 'Espresso', total: 19.5 },
+      ],
+      subtotal: 466.5, tax: 41.4, tip: 93.3, total: 601.2, footer: 'Table 14 · Server: Ana',
+    }),
+    submittedAt: addDays(T, -14) + 'T16:20:00.000Z',
+    history: [{ at: addDays(T, -14) + 'T16:20:00.000Z', kind: 'submitted', byId: 'u_marcus', byName: 'Marcus Bell' }],
+  },
+  // Auto-approved by the company rule (in policy, under the limit).
+  {
+    id: 'ex_7', userId: 'u_leo', merchant: 'Lyft', category: 'Ground transport', amount: 24.6,
+    date: addDays(T, -3), status: 'approved', hasReceipt: true, city: 'Seattle, WA',
+    note: 'Airport → office', source: 'scan', scanSource: 'veryfi', scanConfidence: 0.98,
+    lineItems: [
+      { id: 'li_7a', description: 'Ride fare — SEA to Pioneer Square', quantity: 1, unitPrice: 19.8, total: 19.8, confidence: 0.99 },
+      { id: 'li_7b', description: 'Service fee', quantity: 1, unitPrice: 2.3, total: 2.3, confidence: 0.97 },
+    ],
+    receiptSubtotal: 22.1, tip: 2.5,
+    receiptKind: 'image', receiptName: 'lyft-receipt.png',
+    receiptImage: demoReceiptSvg({
+      merchant: 'Lyft', address: 'SEA Airport → Pioneer Square', date: addDays(T, -3) + '  8:51 AM',
+      lines: [
+        { qty: 1, desc: 'Ride fare', total: 19.8 },
+        { qty: 1, desc: 'Service fee', total: 2.3 },
+      ],
+      subtotal: 22.1, tip: 2.5, total: 24.6, footer: 'Thanks for riding with Lyft',
+    }),
+    submittedAt: addDays(T, -3) + 'T09:12:00.000Z',
+    autoApproved: { kind: 'policy', rule: 'In policy and under $75 (company limit)', at: addDays(T, -3) + 'T09:12:01.000Z' },
+    history: [
+      { at: addDays(T, -3) + 'T09:12:00.000Z', kind: 'submitted', byId: 'u_leo', byName: 'Leo Fontaine' },
+      { at: addDays(T, -3) + 'T09:12:01.000Z', kind: 'auto_approved', note: 'In policy and under $75 (company limit)' },
+    ],
+  },
+  // Auto-approved because it matched a manager's pre-approval.
+  {
+    id: 'ex_8', userId: 'u_priya', merchant: 'Config 2026 — Workshops', category: 'Other', amount: 449,
+    date: addDays(T, -6), status: 'approved', hasReceipt: true, city: 'Austin, TX',
+    note: 'Design-systems workshop ticket', source: 'manual', receiptKind: 'pdf', receiptName: 'config-workshop-invoice.pdf',
+    explanation: 'Hands-on design-systems workshop for the component-library rebuild — pre-approved by Danil.',
+    lineItems: [
+      { id: 'li_8a', description: 'Workshop pass — 1 day', quantity: 1, unitPrice: 399, total: 399 },
+      { id: 'li_8b', description: 'Workshop materials kit', quantity: 1, unitPrice: 50, total: 50 },
+    ],
+    preApprovalId: 'pa_2',
+    submittedAt: addDays(T, -5) + 'T14:02:00.000Z',
+    autoApproved: { kind: 'pre_approval', rule: 'Matched pre-approval #PA-PA2 ($425.00 approved by Danil Admin)', at: addDays(T, -5) + 'T14:02:01.000Z', preApprovalId: 'pa_2' },
+    history: [
+      { at: addDays(T, -5) + 'T14:02:00.000Z', kind: 'submitted', byId: 'u_priya', byName: 'Priya Shah' },
+      { at: addDays(T, -5) + 'T14:02:01.000Z', kind: 'auto_approved', note: 'Matched pre-approval #PA-PA2 ($425.00 approved by Danil Admin)' },
+    ],
+  },
 ];
+
+/** Expense pre-approval requests (employee asks before spending). */
+const expensePreApprovals: ExpensePreApproval[] = [
+  {
+    id: 'pa_1', userId: 'u_marcus', category: 'Meals', description: 'Dinner with Globex buying committee',
+    merchant: 'Gramercy Tavern', city: 'New York, NY', estimate: 650,
+    startDate: addDays(T, 8), endDate: addDays(T, 10),
+    reason: 'Globex is evaluating a 3-year deal. Dinner for 5 (their buying committee + me) during the NYC visit.',
+    status: 'pending', createdAt: addDays(T, -1) + 'T11:30:00.000Z',
+  },
+  {
+    id: 'pa_2', userId: 'u_priya', category: 'Other', description: 'Design-systems workshop ticket',
+    merchant: 'Config 2026', city: 'Austin, TX', estimate: 425,
+    startDate: addDays(T, -10), endDate: addDays(T, -2),
+    reason: 'Workshop directly supports the component-library rebuild this quarter.',
+    status: 'approved', createdAt: addDays(T, -12) + 'T10:00:00.000Z',
+    decidedAt: addDays(T, -11) + 'T09:00:00.000Z', decidedById: 'u_admin', decidedByName: 'Danil Admin',
+    managerNote: 'Approved — share notes with the team after.',
+    usedByExpenseId: 'ex_8', usedAt: addDays(T, -5) + 'T14:02:01.000Z',
+  },
+  {
+    id: 'pa_3', userId: 'u_leo', category: 'Lodging', description: 'Hotel near the London office',
+    city: 'London', estimate: 1500, startDate: addDays(T, 24), endDate: addDays(T, 30),
+    reason: 'Company hotel was sold out for the offsite week; booking a nearby aparthotel instead.',
+    status: 'approved', createdAt: addDays(T, -2) + 'T08:00:00.000Z',
+    decidedAt: addDays(T, -1) + 'T15:00:00.000Z', decidedById: 'u_priya', decidedByName: 'Priya Shah',
+  },
+];
+
+/** Demo company's expense policy (auto-approval on, explanation rules, NYC special). */
+const expenseSettings: ExpenseSettings = {
+  itemization: 'optional',
+  itemizeOver: null,
+  requireScan: false,
+  explanations: { itemOver: 100, billOver: 300, categories: [], outOfPolicy: true },
+  autoApprove: {
+    enabled: true,
+    maxAmount: 75,
+    categoryMax: {},
+    requireReceipt: true,
+    matchPreApprovals: true,
+    tolerancePct: 10,
+  },
+  perDiem: {
+    standard: { meals: 65, lodging: 180, incidentals: 15 },
+    high: { meals: 95, lodging: 300, incidentals: 20 },
+  },
+  highCostCities: ['New York', 'San Francisco', 'Boston', 'Washington', 'Los Angeles', 'Seattle', 'London'],
+  cityRules: [
+    { id: 'ecr_nyc', city: 'New York', meals: 120, lodging: 375, note: 'Client-heavy market — higher meal and hotel allowance.' },
+  ],
+};
 
 const points: PointsEntry[] = [
   { id: 'pt_1', userId: 'u_marcus', delta: 179, reason: 'Flight · SFO → JFK', bucket: 'self', bookingId: 'bk_1', createdAt: addDays(T, -26) },
@@ -252,6 +378,9 @@ export const SEED: AppState = {
   policies,
   bookings,
   expenses,
+  expenseSettings,
+  expensePreApprovals,
+  expenseDrafts: [],
   points,
   integrations: INTEGRATIONS,
   billing: { mode: 'employee' as const },
