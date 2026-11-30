@@ -2,6 +2,7 @@
 
 import { useMemo } from 'react';
 import { useStore } from '@/lib/store';
+import { WORLD_DOTS } from '@/lib/worldDots';
 import { Card, PageHeader, StatCard, Badge } from '@/components/app/ui';
 import { dateRange } from '@/lib/format';
 import { MapPin, Plane } from '@/components/icons';
@@ -116,14 +117,11 @@ export default function TravelerMapPage() {
 
       <Card className="mt-6 overflow-hidden" pad={false}>
         <div className="relative aspect-[2/1] w-full bg-slate-900">
-          {/* schematic world backdrop: a dotted grid */}
-          <svg viewBox="0 0 100 50" className="absolute inset-0 h-full w-full" preserveAspectRatio="none">
-            <defs>
-              <pattern id="dots" width="2.5" height="2.5" patternUnits="userSpaceOnUse">
-                <circle cx="1" cy="1" r="0.28" fill="rgba(148,163,184,0.35)" />
-              </pattern>
-            </defs>
-            <rect width="100" height="50" fill="url(#dots)" />
+          {/* dotted world backdrop (same equirectangular projection as the pins) */}
+          <svg viewBox="0 0 100 50" className="absolute inset-0 h-full w-full" preserveAspectRatio="none" aria-hidden>
+            {WORLD_DOTS.map(([x, y]) => (
+              <circle key={`${x}-${y}`} cx={x} cy={y} r={0.32} fill="rgba(148,163,184,0.45)" />
+            ))}
           </svg>
           {/* pins */}
           {pins.map((p) => {
@@ -153,8 +151,10 @@ export default function TravelerMapPage() {
             );
           })}
           {active.length === 0 && (
-            <div className="absolute inset-0 grid place-items-center text-sm text-slate-400">
-              No one is traveling today.
+            <div className="absolute inset-x-0 bottom-4 flex justify-center">
+              <span className="rounded-full bg-slate-800/90 px-3 py-1.5 text-xs font-medium text-slate-300 ring-1 ring-white/10">
+                No one is traveling today — pins appear here when trips are underway.
+              </span>
             </div>
           )}
         </div>

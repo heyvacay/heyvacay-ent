@@ -126,7 +126,7 @@ export default function MyDashboard() {
             {num(pointsBalance(activeUser.id))}
           </p>
           <p className="mt-1 text-sm text-slate-500">
-            points — because you booked smart. Spend them on your own personal
+            points from your trips. Spend them on your own personal
             HeyVacay getaways.
           </p>
           {next && (

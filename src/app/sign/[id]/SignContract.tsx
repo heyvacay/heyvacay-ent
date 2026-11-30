@@ -6,6 +6,7 @@ import { CONTRACT_TYPE_LABEL, PRICING_LABEL, type Contract, type SalesCompany } 
 import { contractPdf } from '@/lib/pdf';
 import { Sparkles, Check, Receipt } from '@/components/icons';
 
+import { shortDate } from '@/lib/format';
 const money = (n: number) => `$${Math.round(n).toLocaleString('en-US')}`;
 
 /** Readable agreement clauses, derived from the terms (our own language). */
@@ -14,7 +15,7 @@ function clauses(c: SalesCompany, ct: Contract): { title: string; body: string }
   return [
     {
       title: '1. Commercial terms',
-      body: `${PRICING_LABEL[t.pricingModel]}. Commission ${t.commissionPct}% of booking value${t.platformFee > 0 ? `, platform fee ${money(t.platformFee)}/yr` : ''}${t.discountPct > 0 ? `, ${t.discountPct}% customer discount` : ''}. Term ${t.termMonths} months from ${t.startDate}. Payment ${t.paymentTerms}. ${t.minimumSpend > 0 ? `Minimum annual spend ${money(t.minimumSpend)}.` : 'No minimum spend commitment.'}`,
+      body: `${PRICING_LABEL[t.pricingModel]}. Commission ${t.commissionPct}% of booking value${t.platformFee > 0 ? `, platform fee ${money(t.platformFee)}/yr` : ''}${t.discountPct > 0 ? `, ${t.discountPct}% customer discount` : ''}. Term ${t.termMonths} months from ${shortDate(t.startDate)}. Payment ${t.paymentTerms}. ${t.minimumSpend > 0 ? `Minimum annual spend ${money(t.minimumSpend)}.` : 'No minimum spend commitment.'}`,
     },
     {
       title: '2. Scope of services',
@@ -113,7 +114,7 @@ export function SignContract({ id }: { id: string }) {
               ['Type', CONTRACT_TYPE_LABEL[t.type]],
               ['Pricing', PRICING_LABEL[t.pricingModel]],
               ['Term', `${t.termMonths} months`],
-              ['Start', t.startDate],
+              ['Start', shortDate(t.startDate)],
               ['ACV', money(ct.value)],
               ['Est. savings', `${money(estSavings)} (~15%)`],
               ['Payment', t.paymentTerms],
@@ -136,7 +137,7 @@ export function SignContract({ id }: { id: string }) {
           {/* the agreement, to read before signing */}
           <div className="mt-5 max-h-80 overflow-auto rounded-xl border border-slate-200 p-4">
             <p className="text-sm leading-relaxed text-slate-600">
-              This {CONTRACT_TYPE_LABEL[t.type]} is entered into as of {t.startDate} by and between
+              This {CONTRACT_TYPE_LABEL[t.type]} is entered into as of {shortDate(t.startDate)} by and between
               HeyVacay, Inc. and {c.name} (&quot;Customer&quot;).
             </p>
             <div className="mt-3 space-y-3">

@@ -1,7 +1,13 @@
+import { twMerge } from 'tailwind-merge';
 import type { ReactNode, InputHTMLAttributes, SelectHTMLAttributes } from 'react';
 
+/**
+ * Join class names, letting later Tailwind classes override earlier conflicting
+ * ones (e.g. a caller's `w-40` beats a control's built-in `w-full`). A plain join
+ * kept both, and CSS order — not intent — decided which won.
+ */
 export function cn(...parts: (string | false | null | undefined)[]): string {
-  return parts.filter(Boolean).join(' ');
+  return twMerge(parts.filter(Boolean).join(' '));
 }
 
 export function PageHeader({

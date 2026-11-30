@@ -11,9 +11,9 @@ const LINKS = [
   { href: '#pricing', label: 'Pricing' },
 ];
 
-// Where existing users log in / where company signup begins. Point these at the
-// real platform routes once the app + auth are wired.
-const SIGN_IN_URL = '/app';
+// Where existing users log in / where company signup begins. (Returning visitors
+// who already signed in on this browser are auto-forwarded to their workspace.)
+const SIGN_IN_URL = '/signin';
 const GET_STARTED_URL = '/signup';
 
 function Logo() {

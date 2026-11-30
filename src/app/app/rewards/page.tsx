@@ -16,7 +16,7 @@ import { Gift, Plane, Sparkles } from '@/components/icons';
 const REWARDS = [
   {
     id: 'r_weekend',
-    title: 'Weekend getaway credit',
+    title: 'Hotel stay credit',
     cost: 2000,
     detail: '$20 toward any personal HeyVacay hotel stay.',
   },

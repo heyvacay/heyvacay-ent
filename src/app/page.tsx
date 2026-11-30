@@ -26,7 +26,7 @@ import {
 } from '@/components/icons';
 
 const GET_STARTED_URL = '/signup';
-const SIGN_IN_URL = '/app';
+const SIGN_IN_URL = '/signin';
 // Book-a-demo scheduling link. Point this at your Cal.com event once the
 // HeyVacay demo account is set up (e.g. https://cal.com/heyvacay/demo).
 // Fallback URL if JS is off — the Cal popup (DEMO_CAL below) is the primary path.

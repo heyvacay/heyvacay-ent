@@ -21,7 +21,7 @@ import {
   type RsvpStatus,
   type TravelEvent,
 } from './events';
-import { uid } from './format';
+import { uid, shortDate, time12h, whenLabel } from './format';
 import { fetchEvents, pushEvents } from './workspaceSync';
 
 // Legacy single-tenant key (default/demo workspace). Real companies use a
@@ -266,7 +266,7 @@ export function EventsProvider({ children }: { children: ReactNode }) {
           ? ` Group dinner planning has started for ${dinners.length} nights — RSVP for each in the Dinner tab.`
           : ' Group dinner planning has started — RSVP in the Dinner tab.'
         : data.dinnerPlanMode === 'later' && data.dinnerPlanAt
-          ? ` Group dinner planning is scheduled to start ${data.dinnerPlanAt}.`
+          ? ` Group dinner planning is scheduled to start ${whenLabel(data.dinnerPlanAt)}.`
           : '';
 
     const ev: TravelEvent = {
@@ -499,7 +499,7 @@ export function EventsProvider({ children }: { children: ReactNode }) {
             msg(
               hostId,
               host?.name ?? 'Host',
-              `started planning a group dinner for ${date} at ${time}. Please RSVP in the Dinner tab.`,
+              `started planning a group dinner for ${shortDate(date)} at ${time12h(time)}. Please RSVP in the Dinner tab.`,
               true
             ),
           ],
@@ -594,7 +594,7 @@ export function EventsProvider({ children }: { children: ReactNode }) {
             msg(
               'system',
               author,
-              `📍 Dinner is set — ${r.restaurantName} on ${r.date} at ${r.time}, party of ${r.partySize}. Confirmation ${r.confirmation}. See everyone there!`,
+              `📍 Dinner is set — ${r.restaurantName} on ${shortDate(r.date)} at ${time12h(r.time)}, party of ${r.partySize}. Confirmation ${r.confirmation}. See everyone there!`,
               true
             ),
           ],
@@ -660,7 +660,7 @@ export function EventsProvider({ children }: { children: ReactNode }) {
           msg(
             'system',
             author,
-            `🍽️ Group dinner booked — ${reservation.restaurantName} on ${reservation.date} at ${reservation.time} for ${reservation.partySize}. Confirmation ${reservation.confirmation}.`,
+            `🍽️ Group dinner booked — ${reservation.restaurantName} on ${shortDate(reservation.date)} at ${time12h(reservation.time)} for ${reservation.partySize}. Confirmation ${reservation.confirmation}.`,
             true
           ),
         ],

@@ -35,6 +35,8 @@ export function parseLocal(iso: string): Date {
 }
 
 export function shortDate(iso: string): string {
+  // Only reformat ISO-style values; anything else (already a label) passes through.
+  if (!/^\d{4}-\d{2}-\d{2}/.test(iso || '')) return iso;
   const d = parseLocal(iso);
   if (isNaN(d.getTime())) return iso;
   return d.toLocaleDateString('en-US', {
@@ -108,4 +110,18 @@ export function milesBetween(
     Math.sin(dLat / 2) ** 2 +
     Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) ** 2;
   return Math.round(2 * R * Math.asin(Math.min(1, Math.sqrt(a))));
+}
+
+/** 24h "HH:mm" → a clean 12-hour label like "7:00 PM". Returns the input if unparseable. */
+export function time12h(t: string): string {
+  if (!/^\d{1,2}:\d{2}$/.test(t || '')) return t;
+  const [h, m] = t.split(':').map(Number);
+  const ap = h >= 12 ? 'PM' : 'AM';
+  return `${h % 12 || 12}:${String(m || 0).padStart(2, '0')} ${ap}`;
+}
+
+/** "2026-12-03" or "2026-12-03T19:00" → "Dec 3, 2026" / "Dec 3, 2026 at 7:00 PM". */
+export function whenLabel(v: string): string {
+  const [d, t] = (v || '').split('T');
+  return t ? `${shortDate(d)} at ${time12h(t.slice(0, 5))}` : shortDate(d);
 }

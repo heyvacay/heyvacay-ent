@@ -198,7 +198,7 @@ function Breakdown({ cmp, ridesPerDay }: { cmp: GroundComparison; ridesPerDay?: 
       <p className="col-span-full text-[11px] leading-relaxed text-slate-400">
         Estimates use US business-travel averages ({rpd} local rides/day, metro airport transfer,
         corporate rental rate incl. insurance, fuel &amp; parking). Live Uber for Business fares can
-        replace these once the customer&apos;s enterprise contract is connected.
+        replace these once your company&apos;s Uber for Business account is connected.
       </p>
     </div>
   );

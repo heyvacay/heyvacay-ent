@@ -447,7 +447,7 @@ export default function ReportsPage() {
                 above the average
               </h2>
               <p className="text-sm text-slate-500">
-                Average travel spend is {money(avgSpend)} per traveller. These are your biggest
+                Average travel spend is {money(avgSpend)} per traveler. These are your biggest
                 spenders:
               </p>
               <div className="mt-3 space-y-1.5">
@@ -588,7 +588,7 @@ export default function ReportsPage() {
         <Card>
           <div className="mb-1 flex items-center justify-between">
             <h2 className="font-display text-lg font-bold text-slate-900">Spend by employee</h2>
-            <span className="text-sm text-slate-400">avg {money(avgSpend)} / traveller</span>
+            <span className="text-sm text-slate-400">avg {money(avgSpend)} / traveler</span>
           </div>
           <p className="mb-5 text-sm text-slate-400">Committed travel spend per person.</p>
           {byEmployee.length ? (

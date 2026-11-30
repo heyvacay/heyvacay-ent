@@ -34,6 +34,8 @@ import {
   Lock,
   Leaf,
   CarTaxi,
+  Luggage,
+  Utensils,
 } from '@/components/icons';
 
 type NavItem = { href: string; label: string; icon: typeof ChartBar };
@@ -69,7 +71,7 @@ const ADMIN_NAV: NavSection[] = [
     title: null,
     items: [
       { href: '/app/dashboard', label: 'Dashboard', icon: ChartBar },
-      { href: '/app/book', label: 'Book travel', icon: MapPin },
+      { href: '/app/book', label: 'Book travel', icon: Luggage },
       { href: '/app/plan', label: 'Plan a trip', icon: Route },
       { href: '/app/rides', label: 'Book a ride', icon: CarTaxi },
     ],
@@ -80,7 +82,7 @@ const ADMIN_NAV: NavSection[] = [
       { href: '/app/bookings', label: 'Bookings', icon: Plane },
       { href: '/app/map', label: 'Live map', icon: MapPin },
       { href: '/app/events', label: 'Events', icon: Calendar },
-      { href: '/app/restaurants', label: 'Dining', icon: Receipt },
+      { href: '/app/restaurants', label: 'Dining', icon: Utensils },
       { href: '/app/approvals', label: 'Approvals', icon: Bell },
     ],
   },
@@ -110,12 +112,12 @@ const EMPLOYEE_NAV: NavSection[] = [
   {
     title: null,
     items: [
-      { href: '/app/book', label: 'Home', icon: MapPin },
+      { href: '/app/book', label: 'Home', icon: Luggage },
       { href: '/app/plan', label: 'Plan a trip', icon: Route },
       { href: '/app/rides', label: 'Book a ride', icon: CarTaxi },
       { href: '/app/trips', label: 'My trips', icon: Calendar },
       { href: '/app/events', label: 'Events', icon: Users },
-      { href: '/app/restaurants', label: 'Dining', icon: MapPin },
+      { href: '/app/restaurants', label: 'Dining', icon: Utensils },
       { href: '/app/rewards', label: 'Rewards', icon: Gift },
       { href: '/app/expenses', label: 'Expenses', icon: Receipt },
       { href: '/app/me', label: 'My dashboard', icon: ChartBar },

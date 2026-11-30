@@ -1318,7 +1318,7 @@ export default function BookPage() {
               Choose an event below to start booking for it.
             </div>
           ) : (
-            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
               <PlaceField<HotelSug>
                 label="Destination"
                 placeholder="City"

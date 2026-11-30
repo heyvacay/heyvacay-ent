@@ -38,7 +38,7 @@ import type {
 } from './types';
 import { SEED } from './seed';
 import { autoBookOnApproval, type AutoBookResult } from './approvalBooking';
-import { uid, todayISO, money } from './format';
+import { uid, todayISO, money, dateRange } from './format';
 import { rewardsFor } from './rewards';
 import {
   RIDE_PROVIDER_LABEL,
@@ -1733,7 +1733,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           sendEmail('confirmation', trav.email, {
             travelerName: trav.name,
             title: `Trip to ${plan.destination} approved`,
-            dates: `${plan.startDate} – ${plan.endDate}`,
+            dates: dateRange(plan.startDate, plan.endDate),
             total,
             savings: legs.reduce((sum, l) => sum + rewardsFor(l.opt).savings, 0),
             points: legs.reduce((sum, l) => sum + rewardsFor(l.opt).points, 0),
@@ -1860,7 +1860,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         sendEmail('confirmation', trav.email, {
           travelerName: trav.name,
           title: `Trip to ${plan.destination} approved`,
-          dates: `${plan.startDate} – ${plan.endDate}`,
+          dates: dateRange(plan.startDate, plan.endDate),
           total,
           savings: legs.reduce((sum, l) => sum + rewardsFor(l.item.opt).savings, 0),
           points: legs.reduce((sum, l) => sum + rewardsFor(l.item.opt).points, 0),

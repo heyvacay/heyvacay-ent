@@ -126,7 +126,7 @@ const SLIDES: Slide[] = [
   {
     section: 'Nova CRM',
     title: 'Contracts + e-signature',
-    body: 'Nova asks a few questions and generates a signed-ready contract PDF. Share a sign link; both parties sign in-app — no DocuSign. Self-signups flow straight into the pipeline with a welcome task.',
+    body: 'Nova asks a few questions and generates a ready-to-sign contract PDF. Share a sign link; both parties sign in-app — no DocuSign. Self-signups flow straight into the pipeline with a welcome task.',
     points: ['Guided contract generator', 'Shareable e-sign link', 'Self-signup → CRM'],
     live: { label: 'Open contracts', href: '/sales/contracts' },
     training: true,

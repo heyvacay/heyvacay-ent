@@ -176,12 +176,12 @@ export function RosterImportPanel({ integration }: { integration: Integration })
         <Card className="max-w-xl">
           <h2 className="font-display text-lg font-bold text-slate-900">Connect {integration.name}</h2>
           <p className="mt-1 text-sm text-slate-500">
-            {integration.name} connects via {status.authProviderName} OAuth. The app credentials
-            aren&apos;t wired on the server yet — once they are, this becomes a live
-            &ldquo;Connect&rdquo; flow.
+            {integration.name} connects through a secure {status.authProviderName} sign-in. This
+            connection isn&apos;t switched on for your account yet — contact HeyVacay support and
+            we&apos;ll enable it.
           </p>
           <div className="mt-4 flex items-center gap-2 rounded-xl bg-slate-50 px-4 py-3 text-xs text-slate-500">
-            <Lock className="h-4 w-4 shrink-0 text-slate-400" /> Waiting on the {integration.name} app client id / secret.
+            <Lock className="h-4 w-4 shrink-0 text-slate-400" /> Available on request — contact support to enable {integration.name}.
           </div>
         </Card>
       )}

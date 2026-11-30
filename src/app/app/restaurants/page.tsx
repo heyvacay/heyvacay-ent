@@ -84,7 +84,7 @@ export default function RestaurantsPage() {
       />
 
       <div className="mb-6 overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-sm dark:border-white/10 dark:bg-white/5">
-        <div className="bg-gradient-to-r from-brand/15 via-brand/5 to-transparent px-5 pt-5 sm:px-7 sm:pt-6">
+        <div className="border-b border-slate-100 bg-gradient-to-r from-brand/15 via-brand/5 to-transparent px-5 py-5 dark:border-white/10 sm:px-7 sm:py-6">
           <span className="inline-flex items-center gap-1.5 rounded-full bg-brand/15 px-3 py-1 text-xs font-bold uppercase tracking-wide text-brand-dark">
             <Sparkles className="h-3.5 w-3.5" /> Dining
           </span>
@@ -95,7 +95,7 @@ export default function RestaurantsPage() {
             Search a city, then a specific restaurant — we&apos;ll show tables in and near it.
           </p>
         </div>
-        <div className="px-5 pb-5 pt-4 sm:px-7 sm:pb-6">
+        <div className="px-5 pb-5 pt-5 sm:px-7 sm:pb-6">
           <div className="grid gap-3 lg:grid-cols-6">
             <div className="lg:col-span-3">
               <Field label="Where & what">

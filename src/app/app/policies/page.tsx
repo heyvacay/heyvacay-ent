@@ -5,7 +5,7 @@ import { useStore } from '@/lib/store';
 import { Button, Card, Input, PageHeader, Select, cn } from '@/components/app/ui';
 import { CheckoutFieldsAdmin } from '@/components/app/CheckoutFieldsAdmin';
 import { CityPicker } from '@/components/app/CityPicker';
-import { Plane, Receipt, Shield, Check, Calendar, Users, CarTaxi } from '@/components/icons';
+import { Plane, Receipt, Shield, Check, Calendar, Users, CarTaxi, Building } from '@/components/icons';
 import {
   RIDE_TIERS,
   RIDE_TIER_LABEL,
@@ -465,7 +465,7 @@ export default function PoliciesPage() {
             <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-400">
               Departments
             </p>
-            <div className="max-h-40 space-y-1.5 overflow-auto pr-1">
+            <div className="space-y-1.5">
               {departments.map((d) => {
                 const on = accessControl.fullAccessDepartments.includes(d);
                 return (
@@ -716,7 +716,7 @@ export default function PoliciesPage() {
 
         {/* Hotels */}
         <SectionCard
-          icon={<Receipt className="h-5 w-5" />}
+          icon={<Building className="h-5 w-5" />}
           title="Hotels"
           sub="Add as many nightly-rate rules as you need — e.g. over $400 needs approval, over $1,000 blocks. Scope any rule to a city."
         >
@@ -774,7 +774,7 @@ export default function PoliciesPage() {
               onAction={(a) => updatePolicy(star.id, { action: a })}
             >
               <span>Hotels above</span>
-              <span className="inline-block w-20 align-middle">
+              <span className="inline-block w-24 align-middle">
                 <Select
                   value={String(star.value)}
                   onChange={(e) => updatePolicy(star.id, { value: Number(e.target.value) })}
@@ -1003,7 +1003,7 @@ export default function PoliciesPage() {
                         tierActions: { ...ridePolicy.tierActions, [tier]: e.target.value as RidePolicyAction },
                       })
                     }
-                    className="w-40"
+                    className="w-48"
                   >
                     <option value="allow">Book freely</option>
                     <option value="approve">Needs approval</option>
@@ -1015,8 +1015,8 @@ export default function PoliciesPage() {
           </div>
 
           <div className="mt-4 flex flex-wrap items-center gap-4">
-            <label className="flex items-center gap-2 text-sm text-slate-700 dark:text-slate-200">
-              Per-ride cap
+            <label className="flex flex-wrap items-center gap-2 whitespace-nowrap text-sm text-slate-700 dark:text-slate-200">
+              Rides over
               <span className="text-slate-400">$</span>
               <Input
                 type="number"
@@ -1027,7 +1027,7 @@ export default function PoliciesPage() {
                   patchRidePolicy({ maxFare: e.target.value ? Math.max(0, Number(e.target.value)) : undefined })
                 }
               />
-              <span className="text-xs text-slate-400">rides over this need approval</span>
+              <span>need approval</span>
             </label>
           </div>
 

@@ -18,18 +18,11 @@ import { saveReservation, type DiningReservation } from '@/lib/diningReservation
 import { FOOD_GENRES } from '@/lib/events';
 import { Button, EmptyState, Field, Input, Select, cn } from '@/components/app/ui';
 import { DiningSearchBox } from '@/components/app/DiningSearchBox';
-import { shortDate, todayISO } from '@/lib/format';
+import { shortDate, todayISO, time12h } from '@/lib/format';
 import { Check, Shield, MapPin, Sparkles } from '@/components/icons';
 import { HvLoader } from '@/components/HvLoader';
 
-/** 24h "HH:mm" → a clean 12-hour label like "7:00 PM". */
-function to12h(t: string): string {
-  const [h, m] = (t || '').split(':').map(Number);
-  if (Number.isNaN(h)) return t;
-  const ap = h >= 12 ? 'PM' : 'AM';
-  const hr = h % 12 || 12;
-  return `${hr}:${String(m || 0).padStart(2, '0')} ${ap}`;
-}
+const to12h = time12h;
 
 /**
  * Restaurant photo with a clean branded fallback. OpenTable's directory returns

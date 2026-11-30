@@ -12,6 +12,9 @@ const INK = '#1b2537';
 
 const money = (n: number) => `$${Math.round(n).toLocaleString('en-US')}`;
 
+/** Absolute base for email buttons (mirrors APP_BASE_URL in config.server). */
+const APP_URL = (process.env.ENT_APP_BASE_URL || 'https://ent.stage.heyvacay.co').replace(/\/+$/, '');
+
 /**
  * Email chrome matched to HeyVacay.co: a clean white card on a soft page, the
  * lowercase "heyvacay" wordmark with the brand cyan dot, Inter, and the same
@@ -95,7 +98,7 @@ export function approvalPendingEmail(d: TripEmailData & { manager: string; note?
       ['Saves the company', money(d.savings)],
     ])}
     ${d.note ? `<p style="font-size:14px;color:#334155"><strong>Their note:</strong> ${d.note}</p>` : ''}
-    <a href="#" style="display:inline-block;margin-top:8px;background:${BRAND};color:${NAVY};font-weight:700;text-decoration:none;padding:10px 18px;border-radius:10px">Review &amp; decide</a>`;
+    <a href="${APP_URL}/app/approvals" style="display:inline-block;margin-top:8px;background:${BRAND};color:${NAVY};font-weight:700;text-decoration:none;padding:10px 18px;border-radius:10px">Review &amp; decide</a>`;
   return {
     subject: `Approval needed — ${d.travelerName}: ${d.title}`,
     html: wrap('A trip needs your approval', body),
@@ -139,7 +142,7 @@ export function eventAddedEmail(d: {
       ['When', d.dates],
     ])}
     <p style="font-size:14px;color:#334155">Open HeyVacay to see the allowed hotels, chat with the group, and RSVP for the dinner.</p>
-    <a href="#" style="display:inline-block;margin-top:8px;background:${BRAND};color:${NAVY};font-weight:700;text-decoration:none;padding:10px 18px;border-radius:10px">View the event</a>`;
+    <a href="${APP_URL}/app/events" style="display:inline-block;margin-top:8px;background:${BRAND};color:${NAVY};font-weight:700;text-decoration:none;padding:10px 18px;border-radius:10px">View the event</a>`;
   return {
     subject: `You're going to ${d.event}`,
     html: wrap('You were added to an event', body),
@@ -162,7 +165,7 @@ export function dinnerInviteEmail(d: {
       ['City', d.city],
     ])}
     <p style="font-size:14px;color:#334155">Can you make it? Please RSVP in the event so we can get the headcount right.</p>
-    <a href="#" style="display:inline-block;margin-top:8px;background:${BRAND};color:${NAVY};font-weight:700;text-decoration:none;padding:10px 18px;border-radius:10px">RSVP now</a>`;
+    <a href="${APP_URL}/app/events" style="display:inline-block;margin-top:8px;background:${BRAND};color:${NAVY};font-weight:700;text-decoration:none;padding:10px 18px;border-radius:10px">RSVP now</a>`;
   return {
     subject: `RSVP: group dinner for ${d.event}`,
     html: wrap('You’re invited to dinner', body),
@@ -177,7 +180,7 @@ export function dinnerReminderEmail(d: { name: string; event: string }): {
 } {
   const body = `
     <p style="font-size:15px;color:#334155">Hi ${d.name}, a quick nudge — we still need your RSVP for the <strong>${d.event}</strong> group dinner.</p>
-    <a href="#" style="display:inline-block;margin-top:8px;background:${BRAND};color:${NAVY};font-weight:700;text-decoration:none;padding:10px 18px;border-radius:10px">RSVP now</a>`;
+    <a href="${APP_URL}/app/events" style="display:inline-block;margin-top:8px;background:${BRAND};color:${NAVY};font-weight:700;text-decoration:none;padding:10px 18px;border-radius:10px">RSVP now</a>`;
   return {
     subject: `Reminder: RSVP for the ${d.event} dinner`,
     html: wrap('Don’t forget to RSVP', body),
@@ -217,7 +220,7 @@ export function net30KycEmail(d: {
   const body = `
     <p style="font-size:15px;color:#334155">Hi ${d.ownerName}, ${d.rep} is setting up <strong>Net 30 invoicing</strong> for ${d.company}.</p>
     <p style="font-size:14px;color:#334155">Before we can switch on Net 30, we need a quick Know-Your-Customer (KYC) form from the account owner — legal entity name, tax ID, billing contact, and an authorized signer. It takes about two minutes.</p>
-    <a href="#" style="display:inline-block;margin-top:8px;background:${BRAND};color:${NAVY};font-weight:700;text-decoration:none;padding:10px 18px;border-radius:10px">Complete the KYC form</a>
+    <a href="${APP_URL}/app/billing" style="display:inline-block;margin-top:8px;background:${BRAND};color:${NAVY};font-weight:700;text-decoration:none;padding:10px 18px;border-radius:10px">Complete the KYC form</a>
     <p style="font-size:13px;color:#64748b;margin-top:12px">Open HeyVacay → Billing & payments to fill it in. Net 30 goes live as soon as it's approved.</p>`;
   return {
     subject: `Action needed: KYC form to enable Net 30 for ${d.company}`,
@@ -283,7 +286,7 @@ export function eventCancelledEmail(d: {
       ['When', d.dates],
     ])}
     <p style="font-size:14px;color:#334155">Any event-only hotel allowances for this trip no longer apply. If you already booked travel, review it in HeyVacay — you may need to cancel it.</p>
-    <a href="#" style="display:inline-block;margin-top:8px;background:${BRAND};color:${NAVY};font-weight:700;text-decoration:none;padding:10px 18px;border-radius:10px">Review my trips</a>`;
+    <a href="${APP_URL}/app/trips" style="display:inline-block;margin-top:8px;background:${BRAND};color:${NAVY};font-weight:700;text-decoration:none;padding:10px 18px;border-radius:10px">Review my trips</a>`;
   return {
     subject: `Cancelled: ${d.event}`,
     html: wrap('An event was cancelled', body),

@@ -1,0 +1,68 @@
+/**
+ * Dotted world map for the live traveler map: one dot per land cell on a
+ * 100×50 equirectangular grid (the same projection the map pins use).
+ * Precomputed from Natural Earth 1:110m land (public domain) so the app ships
+ * no geo library. Each row is 100 bits, hex-encoded.
+ */
+const ROWS = [
+  '0000000000000000000000000',
+  '0000000000000000000000000',
+  '000000fefffc0000000800000',
+  '00004031fff80200000000000',
+  '0000c1803ff00000407f80400',
+  '07823dbe1fe000c005fffffc0',
+  '87ffffe39f0003ebfffffffff',
+  '0fffff820c000efffffffffff',
+  '061fff0e00001e7fffffffe80',
+  '0407ffc7800088ffffffff060',
+  '0007ffefe0015fffffffffc40',
+  '0001ffff20007fffffffffc00',
+  '0000fffe80003bdeffffff400',
+  '0000fffc0000e3d77ffffc000',
+  '0000fff80000c47f7fffe4000',
+  '00007ff00000f80fffffe2000',
+  '00001fe00001fffffffff0000',
+  '00003e100003ffef7fffe0000',
+  '00001e000003fff7c7ffd0000',
+  '000006400007fff7c3ce80000',
+  '000001800007fffb838f10000',
+  '000000200007fffc010700000',
+  '000000078003ffff018400000',
+  '0000000fe001dfff000a20000',
+  '0000000ff00007fe0004e4000',
+  '0000000ffc0007f8000250000',
+  '0000001fff0007f8000000e00',
+  '0000000fff0003f8000020400',
+  '00000007fe0003f8000003400',
+  '00000003fe0007fb000007408',
+  '00000001fe0003f300001fe00',
+  '00000003fc0003f200003ff00',
+  '00000003f80003e000003ff80',
+  '00000003f00001c000003ff80',
+  '00000003e0000100000020f00',
+  '00000003c0000000000000601',
+  '0000000700000000000000200',
+  '000000070000000000000000c',
+  '0000000600000000000000000',
+  '0000000600000000000000000',
+  '0000000000000000000000000',
+  '0000000000000000000000000',
+  '0000000000000000000000000',
+  '0000000000000000000000000',
+  '0000000000000000000000000',
+  '0000000000000000000000000',
+  '0000000000000000000000000',
+  '0000000000000000000000000',
+  '0000000000000000000000000',
+  '0000000000000000000000000',
+];
+
+/** Land dot centers in a 100×50 viewBox. */
+export const WORLD_DOTS: ReadonlyArray<readonly [number, number]> = ROWS.flatMap((hex, r) =>
+  hex.split('').flatMap((h, i) => {
+    const v = parseInt(h, 16);
+    const pts: [number, number][] = [];
+    for (let b = 0; b < 4; b++) if (v & (8 >> b)) pts.push([i * 4 + b + 0.5, r + 0.5]);
+    return pts;
+  })
+);

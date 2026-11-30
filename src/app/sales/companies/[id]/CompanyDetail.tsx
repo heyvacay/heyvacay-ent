@@ -1143,7 +1143,7 @@ function ContractsTab({
       {c.contracts.length === 0 ? (
         <EmptyState
           title="No contracts yet"
-          sub="Generate one — Nova asks a few questions and builds a signed-ready PDF."
+          sub="Generate one — Nova asks a few questions and builds a ready-to-sign PDF."
         />
       ) : (
         <div className="space-y-2">

@@ -162,6 +162,22 @@ export const Route = (p: IconProps) => (
   </Base>
 );
 
+export const Luggage = (p: IconProps) => (
+  <Base {...p}>
+    <path d="M6 20a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2" />
+    <path d="M8 18V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v14M10 20h4" />
+    <circle cx="16" cy="20" r="2" />
+    <circle cx="8" cy="20" r="2" />
+  </Base>
+);
+
+export const Utensils = (p: IconProps) => (
+  <Base {...p}>
+    <path d="M3 2v7a2 2 0 0 0 2 2h4a2 2 0 0 0 2-2V2M7 2v20" />
+    <path d="M21 15V2a5 5 0 0 0-5 5v6a2 2 0 0 0 2 2h3zm0 0v7" />
+  </Base>
+);
+
 /** The right glyph for a booking type: plane for flights, car for rides, building for hotels. */
 export const BookingTypeIcon = ({ type, ...p }: IconProps & { type: string }) =>
   type === 'flight' ? <Plane {...p} /> : type === 'rideshare' ? <CarTaxi {...p} /> : <Building {...p} />;

@@ -27,7 +27,12 @@ function BudgetRow({
 }) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(String(limit));
-  const over = spent > limit;
+  const unset = limit <= 0;
+  const over = !unset && spent > limit;
+  const save = () => {
+    onSave(id, Math.max(0, Number(draft) || 0));
+    setEditing(false);
+  };
   const nearly = limit > 0 && spent / limit > 0.8;
 
   return (
@@ -36,7 +41,8 @@ function BudgetRow({
         <div>
           <p className="font-medium text-slate-800">{label}</p>
           <p className="text-xs text-slate-400">
-            {money(spent)} spent · {pct(limit > 0 ? spent / limit : 0)} of budget
+            {money(spent)} spent ·{' '}
+            {unset ? 'no budget set yet' : `${pct(spent / limit)} of budget`}
           </p>
         </div>
         {editing ? (
@@ -46,14 +52,17 @@ function BudgetRow({
               type="number"
               value={draft}
               onChange={(e) => setDraft(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') save();
+                if (e.key === 'Escape') setEditing(false);
+              }}
+              autoFocus
+              placeholder="0"
               className="w-32"
             />
             <Button
               size="sm"
-              onClick={() => {
-                onSave(id, Math.max(0, Number(draft) || 0));
-                setEditing(false);
-              }}
+              onClick={save}
             >
               Save
             </Button>
@@ -63,18 +72,22 @@ function BudgetRow({
           </div>
         ) : (
           <div className="flex items-center gap-3">
-            <span className="font-display text-lg font-bold text-slate-900">
-              {money(limit)}
-            </span>
+            {unset ? (
+              <span className="text-sm font-medium text-slate-400">Not set</span>
+            ) : (
+              <span className="font-display text-lg font-bold text-slate-900">
+                {money(limit)}
+              </span>
+            )}
             <Button
               size="sm"
               variant="outline"
               onClick={() => {
-                setDraft(String(limit));
+                setDraft(unset ? '' : String(limit));
                 setEditing(true);
               }}
             >
-              Edit
+              {unset ? 'Set' : 'Edit'}
             </Button>
           </div>
         )}
@@ -100,8 +113,14 @@ export default function BudgetsPage() {
   const company = state.budgets.find((b) => b.scope === 'company');
   const companyLimit = company?.limit ?? 0;
 
+  // Departments with active people, plus any department that already has a
+  // budget (e.g. one whose only member is still invited) — otherwise that budget
+  // shows on the dashboard but can't be found or edited here.
   const allDepts = Array.from(
-    new Set(state.users.filter((u) => u.status === 'active').map((u) => u.department).filter(Boolean))
+    new Set([
+      ...state.users.filter((u) => u.status === 'active').map((u) => u.department),
+      ...state.budgets.filter((b) => b.scope === 'department').map((b) => b.refId),
+    ].filter((d): d is string => !!d))
   ).sort();
   const shownDepts = fullAccess ? allDepts : [myDept];
 
@@ -144,7 +163,7 @@ export default function BudgetsPage() {
       {company && (
         <Card className="mt-6">
           <h2 className="mb-1 font-display text-lg font-bold text-slate-900">
-            Company — annual T&amp;E{!fullAccess && ' (view only)'}
+            Company budget{!fullAccess && ' (view only)'}
           </h2>
           {fullAccess ? (
             <div className="divide-y divide-slate-100">

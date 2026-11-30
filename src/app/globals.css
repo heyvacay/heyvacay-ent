@@ -56,8 +56,14 @@
   }
 }
 
-* {
-  border-color: var(--color-line);
+/* Default border color for elements that don't set one. Kept in the base layer
+   so Tailwind border-color utilities (border-slate-200, border-brand, …) win —
+   unlayered, this rule overrode every one of them and made light-mode input and
+   card borders an invisible 8% white. */
+@layer base {
+  * {
+    border-color: var(--color-line);
+  }
 }
 
 html {

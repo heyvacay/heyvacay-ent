@@ -204,7 +204,7 @@ export default function PeoplePage() {
                     </div>
                   </td>
                   <td className="px-5 py-3">
-                    <span className="inline-block w-32">
+                    <span className="inline-block w-36">
                       <Select
                         value={u.role}
                         onChange={(e) => updateUser(u.id, { role: e.target.value as Role })}

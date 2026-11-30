@@ -373,7 +373,7 @@ export function ContractWizard({
             <div className="space-y-3">
               <p className="text-sm text-slate-500">
                 Review the terms. Generating creates a draft on the account and
-                downloads the signed-ready PDF.
+                downloads the ready-to-sign PDF.
               </p>
               <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
                 <p className="font-display text-base font-bold text-slate-900">{title}</p>
