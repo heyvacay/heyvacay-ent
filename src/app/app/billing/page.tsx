@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { useStore } from '@/lib/store';
 import { Badge, Button, Card, Field, Input, PageHeader, cn } from '@/components/app/ui';
 import { CompanyCardSetup } from '@/components/app/CompanyCardSetup';
+import { BillingInvoiceSummary } from '@/components/invoices/BillingInvoiceSummary';
 import { Check, Wallet, Shield } from '@/components/icons';
 import { shortDate } from '@/lib/format';
 import type { BillingMode, KycStatus, Net30Kyc, Net30KycFields } from '@/lib/types';
@@ -95,6 +96,8 @@ export default function BillingPage() {
         title="Billing & payments"
         subtitle="How your company pays for travel booked through HeyVacay."
       />
+
+      <BillingInvoiceSummary />
 
       {/* accepted methods */}
       <Card className="mb-6">

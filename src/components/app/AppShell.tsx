@@ -13,6 +13,7 @@ import { AccountingAutoSync } from './AccountingAutoSync';
 import { WelcomeFlow } from './WelcomeFlow';
 import { SetupWizard, DepartmentSetup } from './SetupWizard';
 import { HomeCityGate } from './HomeCityGate';
+import { InvoiceAlerts, InvoiceNavBadge } from '@/components/invoices/InvoiceAlerts';
 import { clearSignedIn } from '@/lib/session';
 import { authLogout } from '@/lib/auth/client';
 import {
@@ -323,6 +324,7 @@ export default function AppShell({ children }: { children: ReactNode }) {
                     className={cn('h-[18px] w-[18px]', active && 'text-brand-dark')}
                   />
                   {item.label}
+                  {item.href === '/app/invoices' && <InvoiceNavBadge />}
                 </Link>
               );
             })}
@@ -550,6 +552,10 @@ export default function AppShell({ children }: { children: ReactNode }) {
       {/* Headless engine: auto-posts approved expenses to the connected
           accounting system and removes rejected ones. Admin-only (self-gated). */}
       <AccountingAutoSync />
+
+      {/* Shared invoices: keeps booking invoices generated and pops up overdue
+          invoices for admins who can pay (never while viewing-as). */}
+      {!viewingAs && <InvoiceAlerts suppressed={welcome} />}
     </div>
   );
 }

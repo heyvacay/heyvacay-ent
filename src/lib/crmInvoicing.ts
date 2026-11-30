@@ -130,23 +130,5 @@ export function crmSetKycStatus(
   return next;
 }
 
-/** Per-company, per-period "payment recorded" flag the rep sets from the CRM. */
-const crmPaidKey = (companyId: string, period: string) =>
-  `hv_crm_invoice_paid_${companyId}_${period}`;
-
-export function crmInvoicePaid(companyId: string, period: string): boolean {
-  try {
-    return localStorage.getItem(crmPaidKey(companyId, period)) === '1';
-  } catch {
-    return false;
-  }
-}
-
-export function crmRecordInvoicePaid(companyId: string, period: string, paid: boolean) {
-  try {
-    if (paid) localStorage.setItem(crmPaidKey(companyId, period), '1');
-    else localStorage.removeItem(crmPaidKey(companyId, period));
-  } catch {
-    /* ignore */
-  }
-}
+// Invoice payment status now lives in the shared invoice store
+// (src/lib/sharedInvoices.ts + /api/workspace/invoices), not per-browser flags.
