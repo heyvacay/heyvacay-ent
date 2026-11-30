@@ -2,24 +2,38 @@
 
 /** Client wrappers for the rideshare API (options / book / status / cancel). */
 
-import type { LatLng, RideOption, RideProvider } from '@/lib/rideshare';
+import type { LatLng, RideOption, RideProvider, RouteMetrics } from '@/lib/rideshare';
 
+/** How a provider's rides are paid (from the server — reflects which keys are set). */
+export interface RidePaymentInfo {
+  method: string;
+  account: string;
+  connected: boolean;
+}
+
+export interface RideOptionsResult {
+  options: RideOption[];
+  payment?: Partial<Record<RideProvider, RidePaymentInfo>>;
+}
+
+/** Ride options + fares between two points. Pass the routed `route` metrics so
+ *  modeled fares use the real road distance/time. */
 export async function fetchRideOptions(
   pickup: LatLng,
   dropoff: LatLng,
-  provider?: RideProvider
-): Promise<RideOption[]> {
+  opts?: { provider?: RideProvider; route?: RouteMetrics }
+): Promise<RideOptionsResult> {
   try {
     const res = await fetch('/api/rideshare/options', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ pickup, dropoff, provider }),
+      body: JSON.stringify({ pickup, dropoff, provider: opts?.provider, route: opts?.route }),
     });
-    if (!res.ok) return [];
-    const json = (await res.json()) as { options?: RideOption[] };
-    return json.options ?? [];
+    if (!res.ok) return { options: [] };
+    const json = (await res.json()) as RideOptionsResult;
+    return { options: json.options ?? [], payment: json.payment };
   } catch {
-    return [];
+    return { options: [] };
   }
 }
 

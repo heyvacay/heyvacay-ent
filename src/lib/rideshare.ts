@@ -264,7 +264,10 @@ export interface RideOption {
   label: string;
   tier: RideTier;
   seats: number;
+  /** Minutes until the driver reaches the pickup. */
   etaMinutes?: number;
+  /** Minutes from pickup to dropoff, when the provider returns it. */
+  tripMinutes?: number;
   fareLow?: number;
   fareHigh?: number;
   currency: string;
@@ -280,6 +283,13 @@ export interface LatLng {
   lat: number;
   lng: number;
   label?: string;
+}
+
+/** Road distance/time for a trip (from the routing service), used to price the
+ *  fare model on real driving distance instead of a straight line. */
+export interface RouteMetrics {
+  miles: number;
+  minutes: number;
 }
 
 /** Simple, documented straight-line estimate used for the fare model fallback and
@@ -303,10 +313,20 @@ export const RIDE_TIER_MULTIPLIER: Record<RideTier, number> = {
   luxury: 2.4,
 };
 
+/** Typical driver pickup wait (minutes) per tier, used only by the fare model
+ *  when no live provider ETA is available (shown as an estimate). */
+export const RIDE_TIER_PICKUP_MIN: Record<RideTier, number> = {
+  standard: 4,
+  xl: 6,
+  premium: 5,
+  luxury: 8,
+};
+
 /** Model fare (USD) for a tier over a distance, when no live fare is available.
- *  Base ≈ $2.5 base + $1.75/mi + $0.35/min (assume ~2.5 min/mi city). */
-export function modelFare(tier: RideTier, miles: number): number {
-  const base = 2.5 + 1.75 * miles + 0.35 * (miles * 2.5);
+ *  Base ≈ $2.5 base + $1.75/mi + $0.35/min. Pass the routed drive `minutes` when
+ *  known; otherwise ~2.5 min/mi city driving is assumed. */
+export function modelFare(tier: RideTier, miles: number, minutes?: number): number {
+  const base = 2.5 + 1.75 * miles + 0.35 * (minutes ?? miles * 2.5);
   const withSurge = Math.max(8, base) * RIDE_TIER_MULTIPLIER[tier];
   return Math.round(withSurge);
 }

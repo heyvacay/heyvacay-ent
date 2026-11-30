@@ -181,3 +181,17 @@ export const Utensils = (p: IconProps) => (
 /** The right glyph for a booking type: plane for flights, car for rides, building for hotels. */
 export const BookingTypeIcon = ({ type, ...p }: IconProps & { type: string }) =>
   type === 'flight' ? <Plane {...p} /> : type === 'rideshare' ? <CarTaxi {...p} /> : <Building {...p} />;
+
+/** Package (flight + hotel): a briefcase with a hotel and an airplane rising out of it. */
+export const PackageTrip = (p: IconProps) => (
+  <Base {...p}>
+    <rect x="2.5" y="11.5" width="19" height="9.5" rx="2" />
+    <path d="M2.5 15.5h7.5M14 15.5h7.5M10 14.5h4v2h-4z" />
+    <path d="M9.5 11.5V10a1 1 0 0 1 1-1h3a1 1 0 0 1 1 1v1.5" />
+    <path d="M3.75 11.5V4.5h4.5v7" />
+    <path d="M5.3 7h1.4M5.3 9.2h1.4" />
+    <g transform="translate(12.6 -1.2) scale(.47)" strokeWidth={3.6}>
+      <path d="M10.5 13.5 3 11l1-2 8 1 4.5-5c.8-.8 2.2-.9 3 0 .8.8.7 2.1 0 3l-5 4.5 1 8-2 1-2.5-7.5-3 3L6 19l-1.5-.5L4.5 17z" />
+    </g>
+  </Base>
+);
