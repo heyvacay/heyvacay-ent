@@ -1,5 +1,6 @@
 import type { Metadata } from 'next';
 import type { ReactNode } from 'react';
+import Link from 'next/link';
 import Nav from '@/components/Nav';
 import { Logo } from '@/components/app/Logo';
 import Reveal from '@/components/Reveal';
@@ -585,12 +586,12 @@ export default function RewardsExplainer() {
                 >
                   Get started free <ArrowRight className="h-4 w-4" />
                 </a>
-                <a
+                <Link
                   href="/#rewards"
                   className="inline-flex w-full items-center justify-center rounded-full border border-line bg-white/5 px-8 py-4 text-base font-semibold text-white transition-colors hover:bg-white/10 sm:w-auto"
                 >
                   Back to overview
-                </a>
+                </Link>
               </div>
               <p className="mt-4 text-sm text-muted">
                 Already on HeyVacay Enterprise?{' '}
@@ -607,16 +608,16 @@ export default function RewardsExplainer() {
       {/* ================================ FOOTER ================================ */}
       <footer className="border-t border-line px-5 py-12 sm:px-8">
         <div className="mx-auto flex max-w-7xl flex-col items-center justify-between gap-6 sm:flex-row">
-          <a href="/" aria-label="HeyVacay Enterprise home">
+          <Link href="/" aria-label="HeyVacay Enterprise home">
             <Logo tone="light" imgClassName="h-6" />
-          </a>
+          </Link>
           <p className="text-center text-xs text-muted">
             © {new Date().getFullYear()} HeyVacay. Corporate travel &amp; expense, completely free.
             We earn commission on bookings, never fees from you.
           </p>
           <div className="flex items-center gap-5 text-sm text-muted">
-            <a href="/#travel" className="hover:text-white">Platform</a>
-            <a href="/#pricing" className="hover:text-white">Pricing</a>
+            <Link href="/#travel" className="hover:text-white">Platform</Link>
+            <Link href="/#pricing" className="hover:text-white">Pricing</Link>
             <a href={SIGN_IN_URL} className="hover:text-white">Sign in</a>
           </div>
         </div>
