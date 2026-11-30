@@ -20,13 +20,15 @@ import 'server-only';
  * to the fare model + an Uber deep link.
  */
 
-import { UBER } from '@/lib/config.server';
+import { UBER, UBER_PAY } from '@/lib/config.server';
 import {
   RIDE_CATALOG,
   modelFare,
+  RIDE_TIER_PICKUP_MIN,
   milesApart,
   type LatLng,
   type RideOption,
+  type RouteMetrics,
   type RideTier,
 } from '@/lib/rideshare';
 
@@ -34,6 +36,12 @@ export const UBER_NOT_LIVE = 'UBER_NOT_LIVE';
 
 export function uberConfigured(): boolean {
   return UBER.configured;
+}
+
+/** How Uber rides are paid — Uber Pay on the company's Uber for Business org.
+ *  `connected` is true only once the API keys AND the org id are set. */
+export function uberPayInfo(): { method: string; account: string; connected: boolean } {
+  return { method: 'Uber Pay', account: 'Uber for Business', connected: UBER_PAY.configured };
 }
 
 /* ----------------------------- auth (cached) ----------------------------- */
@@ -158,6 +166,9 @@ export async function uberBook(args: {
       dropoff: { latitude: args.dropoff.lat, longitude: args.dropoff.lng },
       product_id: args.productId,
       fare_id: args.fareId,
+      // Bill the trip to the org's Uber Pay profile. Omitted → the org's default
+      // profile. (Field name per the gated Guest Rides reference — confirm on connect.)
+      ...(UBER_PAY.paymentProfileId ? { payment_profile_id: UBER_PAY.paymentProfileId } : {}),
     }),
   });
   return {
@@ -178,17 +189,19 @@ export async function uberCancel(id: string): Promise<void> {
 /* ----------------------------- model + link ----------------------------- */
 
 /** Modeled options (no live key) — one per catalog class, fare from the model. */
-export function uberModelOptions(pickup: LatLng, dropoff: LatLng): RideOption[] {
-  const miles = milesApart(pickup, dropoff);
+export function uberModelOptions(pickup: LatLng, dropoff: LatLng, route?: RouteMetrics): RideOption[] {
+  // Prefer the routed road distance; else straight line × 1.3 urban detour factor.
+  const miles = route?.miles ?? milesApart(pickup, dropoff) * 1.3;
   return RIDE_CATALOG.uber.map((c) => {
-    const fare = modelFare(c.tier, miles);
+    const fare = modelFare(c.tier, miles, route?.minutes);
     return {
       provider: 'uber' as const,
       classKey: c.key,
       label: c.label,
       tier: c.tier,
       seats: c.seats,
-      etaMinutes: 4,
+      etaMinutes: RIDE_TIER_PICKUP_MIN[c.tier],
+      tripMinutes: route?.minutes,
       fareLow: Math.round(fare * 0.9),
       fareHigh: Math.round(fare * 1.15),
       currency: 'USD',

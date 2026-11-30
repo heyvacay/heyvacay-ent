@@ -22,10 +22,12 @@ import { LYFT } from '@/lib/config.server';
 import {
   RIDE_CATALOG,
   modelFare,
+  RIDE_TIER_PICKUP_MIN,
   milesApart,
   findRideClass,
   type LatLng,
   type RideOption,
+  type RouteMetrics,
   type RideTier,
 } from '@/lib/rideshare';
 
@@ -33,6 +35,11 @@ export const LYFT_NOT_LIVE = 'LYFT_NOT_LIVE';
 
 export function lyftConfigured(): boolean {
   return LYFT.configured;
+}
+
+/** How Lyft rides are paid — the company's Lyft Business account. */
+export function lyftPayInfo(): { method: string; account: string; connected: boolean } {
+  return { method: 'Lyft Business', account: 'Lyft Business', connected: LYFT.configured };
 }
 
 /* ----------------------------- auth (cached) ----------------------------- */
@@ -101,7 +108,8 @@ export async function lyftEstimate(pickup: LatLng, dropoff: LatLng): Promise<Rid
       label: String(r.display_name ?? cat?.label ?? rideType),
       tier: lyftTier(rideType),
       seats: cat?.seats ?? 4,
-      etaMinutes: r.estimated_duration_seconds != null ? Math.round(Number(r.estimated_duration_seconds) / 60) : undefined,
+      // /cost returns the trip duration (not the pickup wait) — keep them apart.
+      tripMinutes: r.estimated_duration_seconds != null ? Math.round(Number(r.estimated_duration_seconds) / 60) : undefined,
       fareLow: min,
       fareHigh: max,
       currency: String(r.currency ?? 'USD'),
@@ -143,17 +151,19 @@ export async function lyftCancel(id: string): Promise<void> {
 
 /* ----------------------------- model + link ----------------------------- */
 
-export function lyftModelOptions(pickup: LatLng, dropoff: LatLng): RideOption[] {
-  const miles = milesApart(pickup, dropoff);
+export function lyftModelOptions(pickup: LatLng, dropoff: LatLng, route?: RouteMetrics): RideOption[] {
+  // Prefer the routed road distance; else straight line × 1.3 urban detour factor.
+  const miles = route?.miles ?? milesApart(pickup, dropoff) * 1.3;
   return RIDE_CATALOG.lyft.map((c) => {
-    const fare = modelFare(c.tier, miles);
+    const fare = modelFare(c.tier, miles, route?.minutes);
     return {
       provider: 'lyft' as const,
       classKey: c.key,
       label: c.label,
       tier: c.tier,
       seats: c.seats,
-      etaMinutes: 4,
+      etaMinutes: RIDE_TIER_PICKUP_MIN[c.tier],
+      tripMinutes: route?.minutes,
       fareLow: Math.round(fare * 0.9),
       fareHigh: Math.round(fare * 1.15),
       currency: 'USD',

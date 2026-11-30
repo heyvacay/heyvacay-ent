@@ -32,7 +32,7 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: 'Invalid JSON' }, { status: 400 });
   }
   const { provider, classKey, productId, fareId, pickup, dropoff, passenger } = b;
-  if (!provider || !pickup?.lat || !dropoff?.lat) {
+  if (!provider || typeof pickup?.lat !== 'number' || typeof dropoff?.lat !== 'number') {
     return NextResponse.json({ error: 'provider, pickup and dropoff are required' }, { status: 400 });
   }
   const deepLink = provider === 'uber' ? uberDeepLink(pickup, dropoff) : lyftDeepLink(pickup, dropoff);

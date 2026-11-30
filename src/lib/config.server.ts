@@ -140,6 +140,37 @@ export const LYFT = {
   },
 };
 
+/**
+ * Ride payments — Uber Pay via Uber for Business. HeyVacay never charges a card
+ * for a ride: trips booked through the Guest Rides API bill to the Uber for
+ * Business organization tied to the UBER_* credentials, using that org's
+ * payment profile (Uber Pay). Set the org id (and optionally a specific payment
+ * profile) once the Uber for Business contract is signed. Until then rides open
+ * in the Uber app and are paid there by the rider.
+ */
+export const UBER_PAY = {
+  /** Uber for Business organization UUID whose Uber Pay profile is billed. */
+  organizationId: process.env.UBER_PAY_ORG_ID || '',
+  /** Optional payment profile on that org (defaults to the org's default profile). */
+  paymentProfileId: process.env.UBER_PAY_PROFILE_ID || '',
+  get configured() {
+    return UBER.configured && Boolean(this.organizationId);
+  },
+};
+
+/**
+ * Maps for the ride flow — keyless open-data services by default. Override the
+ * hosts to use a commercial/self-hosted instance (recommended at scale: the
+ * public Photon/Nominatim/OSRM servers are rate-limited and best-effort).
+ */
+export const GEO = {
+  photonUrl: (process.env.GEO_PHOTON_URL || 'https://photon.komoot.io').replace(/\/+$/, ''),
+  nominatimUrl: (process.env.GEO_NOMINATIM_URL || 'https://nominatim.openstreetmap.org').replace(/\/+$/, ''),
+  osrmUrl: (process.env.GEO_OSRM_URL || 'https://router.project-osrm.org').replace(/\/+$/, ''),
+  /** Identifies the app to the open-data services (their usage policy requires it). */
+  userAgent: 'HeyVacayEnterprise/1.0',
+};
+
 /** Transactional email (approvals, dinner invites, offers). */
 export const EMAIL = {
   apiKey: process.env.EMAIL_API_KEY || '',
