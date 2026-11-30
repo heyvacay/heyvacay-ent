@@ -12,9 +12,16 @@ import {
 import { money, dateRange } from '@/lib/format';
 import { Shield, Check, BookingTypeIcon } from '@/components/icons';
 import { PlanApprovalRow } from '@/components/app/TripPlanRows';
+import { InlineApprovalCountdown } from '@/components/app/ApprovalUndo';
+import { pendingKey, usePendingApprovals } from '@/lib/pendingApprovals';
 
 export default function ApprovalsPage() {
   const { state, userById, resolvePlanLive } = useStore();
+  const pendingApprovals = usePendingApprovals();
+  const inFlight = (key: string) => {
+    const e = pendingApprovals.get(key);
+    return !!e && e.status !== 'done';
+  };
 
   // Travel approvals are for bookings only — hotels, flights and rides.
   // Expense review lives in the Expenses section.
@@ -108,9 +115,13 @@ export default function ApprovalsPage() {
                         )}
                       </div>
                       <div className="flex gap-2">
-                        <Button size="sm" href={`/app/approvals/${b.id}`}>
-                          Review &amp; decide
-                        </Button>
+                        {inFlight(pendingKey('booking', b.id)) ? (
+                          <InlineApprovalCountdown entryKey={pendingKey('booking', b.id)} />
+                        ) : (
+                          <Button size="sm" href={`/app/approvals/${b.id}`}>
+                            Review &amp; decide
+                          </Button>
+                        )}
                       </div>
                     </div>
                   </Card>

@@ -4,6 +4,8 @@ import { Badge, Button } from '@/components/app/ui';
 import { money, num, dateRange } from '@/lib/format';
 import { Plane, Building, Sparkles } from '@/components/icons';
 import type { TripPlan } from '@/lib/types';
+import { pendingKey, usePendingApprovals } from '@/lib/pendingApprovals';
+import { InlineApprovalCountdown } from './ApprovalUndo';
 
 /* Package (flight + hotel) trip plan rows, shared by the package page and Approvals. */
 
@@ -14,8 +16,13 @@ export function PlanApprovalRow({
 }: {
   plan: TripPlan;
   travelerName: string;
+  /** Declines go straight through; approvals run after a 10s undo window. */
   onResolve: (id: string, approve: boolean, note?: string) => void | Promise<unknown>;
 }) {
+  const { approveWithUndo, get } = usePendingApprovals();
+  const key = pendingKey('plan', plan.id);
+  const scheduled = get(key);
+  const inFlight = scheduled && scheduled.status !== 'done';
   const total = (plan.flight?.opt.price ?? 0) + (plan.hotel?.opt.price ?? 0);
   const allIn = (plan.flight?.inPolicy ?? true) && (plan.hotel?.inPolicy ?? true);
   return (
@@ -30,14 +37,29 @@ export function PlanApprovalRow({
             {allIn ? 'all in policy' : 'has out-of-policy items'}
           </p>
         </div>
-        <div className="flex gap-2">
-          <Button size="sm" onClick={() => onResolve(plan.id, true)}>
-            Approve &amp; book
-          </Button>
-          <Button size="sm" variant="outline" onClick={() => onResolve(plan.id, false)}>
-            Decline
-          </Button>
-        </div>
+        {inFlight ? (
+          <InlineApprovalCountdown entryKey={key} />
+        ) : (
+          <div className="flex gap-2">
+            <Button
+              size="sm"
+              onClick={() =>
+                approveWithUndo({
+                  kind: 'plan',
+                  id: plan.id,
+                  title: `Package · ${plan.destination}`,
+                  subtitle: travelerName,
+                  href: '/app/approvals',
+                })
+              }
+            >
+              Approve &amp; book
+            </Button>
+            <Button size="sm" variant="outline" onClick={() => onResolve(plan.id, false)}>
+              Decline
+            </Button>
+          </div>
+        )}
       </div>
       <div className="mt-2 grid gap-1 text-xs text-slate-500 sm:grid-cols-2">
         <span className="inline-flex items-center gap-1">
