@@ -639,7 +639,7 @@ export default function Home() {
                 </div>
               </div>
               <a
-                href={GET_STARTED_URL}
+                href="/rewards"
                 className="inline-flex shrink-0 items-center gap-2 rounded-full border border-brand/40 bg-brand-soft px-6 py-3 text-sm font-semibold text-brand transition-colors hover:bg-brand/20"
               >
                 Explore rewards <ArrowRight className="h-4 w-4" />
