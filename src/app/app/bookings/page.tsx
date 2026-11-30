@@ -13,6 +13,8 @@ import {
 import { money, dateRange } from '@/lib/format';
 import { BookingTypeIcon } from '@/components/icons';
 import { CancelTripModal } from '@/components/app/CancelTripModal';
+import { InlineApprovalCountdown } from '@/components/app/ApprovalUndo';
+import { pendingKey, usePendingApprovals } from '@/lib/pendingApprovals';
 import type { Booking, BookingStatus } from '@/lib/types';
 
 const FILTERS: { key: 'all' | BookingStatus; label: string }[] = [
@@ -29,9 +31,11 @@ export default function BookingsPage() {
     isSuperAdmin,
     directReportIds,
     userById,
-    approveBooking,
     cancelTrip,
   } = useStore();
+  // Approving runs after a 10s undo window, then books exactly like the
+  // review page (live supplier booking + traveler emails).
+  const pendingApprovals = usePendingApprovals();
   const [filter, setFilter] = useState<'all' | BookingStatus>('all');
   const [cancelTarget, setCancelTarget] = useState<Booking | null>(null);
 
@@ -152,11 +156,26 @@ export default function BookingsPage() {
                     </p>
                   )}
                 </div>
-                {b.status === 'pending_approval' && (
-                  <Button size="sm" onClick={() => approveBooking(b.id)}>
-                    Approve
-                  </Button>
-                )}
+                {b.status === 'pending_approval' &&
+                  (pendingApprovals.get(pendingKey('booking', b.id)) &&
+                  pendingApprovals.get(pendingKey('booking', b.id))?.status !== 'done' ? (
+                    <InlineApprovalCountdown entryKey={pendingKey('booking', b.id)} />
+                  ) : (
+                    <Button
+                      size="sm"
+                      onClick={() =>
+                        pendingApprovals.approveWithUndo({
+                          kind: 'booking',
+                          id: b.id,
+                          title: b.title,
+                          subtitle: b.guestName || userById(b.travelerId)?.name,
+                          href: `/app/approvals/${b.id}`,
+                        })
+                      }
+                    >
+                      Approve
+                    </Button>
+                  ))}
                 {b.status !== 'cancelled' && b.status !== 'pending_approval' && (
                   <Button
                     size="sm"

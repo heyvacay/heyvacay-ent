@@ -3,7 +3,12 @@
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useStore } from '@/lib/store';
-import type { AutoBookResult } from '@/lib/approvalBooking';
+import { pendingKey, usePendingApprovals } from '@/lib/pendingApprovals';
+import {
+  ApprovalUndoBanner,
+  InlineApprovalCountdown,
+  useInlineApproval,
+} from '@/components/app/ApprovalUndo';
 import {
   Avatar,
   Badge,
@@ -42,14 +47,20 @@ function roomAllIn(room: UiRoom): { title: string; price: number; image?: string
 }
 
 export default function ApprovalDetail({ id }: { id: string }) {
-  const { state, userById, spentForScope, approveBookingLive, declineBooking, proposeChange, activeUser } =
-    useStore();
+  const { state, userById, spentForScope, declineBooking, proposeChange, activeUser } = useStore();
+  const { approveWithUndo } = usePendingApprovals();
   const [note, setNote] = useState('');
   const [noteVisible, setNoteVisible] = useState(true);
-  const [done, setDone] = useState<null | 'approved' | 'declined' | 'offered'>(null);
+  const [done, setDone] = useState<null | 'declined' | 'offered'>(null);
   const [declineError, setDeclineError] = useState<string | null>(null);
-  const [autoBooking, setAutoBooking] = useState(false);
-  const [outcome, setOutcome] = useState<AutoBookResult | null>(null);
+  // Approving starts a 10s undo window (see lib/pendingApprovals). The entry
+  // lives above the page, so it keeps counting — and books — if the manager
+  // navigates away; this page shows its countdown/outcome inline.
+  const approval = useInlineApproval(pendingKey('booking', id));
+  const entry = approval.entry;
+  const counting = entry?.status === 'counting';
+  const autoBooking = entry?.status === 'running';
+  const outcome = entry?.status === 'done' ? (entry.bookingResult ?? null) : null;
   // "Approve if changed" counter-offer form.
   const [offerMode, setOfferMode] = useState(false);
   const [offer, setOffer] = useState({ note: '', newRoomType: '', newPrice: 0, newImage: '' });
@@ -115,7 +126,7 @@ export default function ApprovalDetail({ id }: { id: string }) {
         ? 'Ride fares are estimates — the provider sets the final fare at dispatch. Approving books the ride under the company account.'
         : 'Airfare is re-priced at ticketing — approve promptly to lock the quoted fare; a material change bounces back to the traveler.';
 
-  const decide = async (kind: 'approved' | 'declined') => {
+  const decide = (kind: 'approved' | 'declined') => {
     const comment = note.trim() || undefined;
     if (kind === 'declined') {
       // A decline must carry a reason — the traveler always sees it.
@@ -137,35 +148,18 @@ export default function ApprovalDetail({ id }: { id: string }) {
       return;
     }
 
-    // Approve → run the REAL supplier booking (unattended) via the service
-    // account. Falls back to a local confirm when live booking is off.
-    setDone('approved');
-    setAutoBooking(true);
-    const res = await approveBookingLive(b.id, comment, noteVisible);
-    setAutoBooking(false);
-    setOutcome(res);
-
-    const booked = res.status === 'booked' || res.status === 'live_off';
-    if (traveler?.email) {
-      sendEmail('approvalDecided', traveler.email, {
-        travelerName: travelerName ?? traveler.name,
-        title: b.title,
-        approved: true,
-        note: noteVisible ? comment : undefined,
-      });
-      if (booked) {
-        sendEmail('confirmation', traveler.email, {
-          travelerName: travelerName ?? traveler.name,
-          title: b.title,
-          roomType: b.roomType,
-          dates: dateRange(b.startDate, b.endDate),
-          total: res.status === 'booked' ? res.amount || b.price : b.price,
-          savings: b.savings,
-          points: b.pointsEarned,
-          inPolicy: (b.policyNotes?.length ?? 0) === 0,
-        });
-      }
-    }
+    // Approve → start the 10-second undo window. When it runs out, the REAL
+    // supplier booking runs (unattended, via the service account) and the
+    // traveler is emailed — exactly as before. Undo leaves the trip pending.
+    approveWithUndo({
+      kind: 'booking',
+      id: b.id,
+      title: b.title,
+      subtitle: travelerName,
+      href: `/app/approvals/${b.id}`,
+      note: comment,
+      noteVisible,
+    });
   };
 
   const sendOffer = () => {
@@ -193,7 +187,8 @@ export default function ApprovalDetail({ id }: { id: string }) {
     ? roomInfos.reduce((m, r) => (r.price < m.price ? r : m))
     : null;
   const cheaperSaving = cheapest && b.price - cheapest.price >= 25 ? b.price - cheapest.price : 0;
-  const showCheaperPopup = pending && !done && !offerMode && cheaperSaving > 0 && !popupDismissed;
+  const showCheaperPopup =
+    pending && !done && !entry && !offerMode && cheaperSaving > 0 && !popupDismissed;
 
   // Rate refresh on open: for a live hotel we re-check the current rate the
   // moment this approval is opened, while still showing the originally
@@ -236,14 +231,23 @@ export default function ApprovalDetail({ id }: { id: string }) {
         subtitle="Everything you need to make the call — in one place."
       />
 
-      {done && (
+      {counting && entry && (
+        <ApprovalUndoBanner
+          entry={entry}
+          travelerName={travelerName}
+          onUndo={approval.undo}
+          onCommitNow={approval.commitNow}
+        />
+      )}
+
+      {(done || (entry && !counting)) && (
         <Card
           className={cn(
             'mb-6',
             done === 'declined' ? 'border-slate-200 bg-slate-50' : 'border-emerald-200 bg-emerald-50'
           )}
         >
-          {done === 'approved' ? (
+          {!done ? (
             autoBooking ? (
               <div className="flex items-center gap-3">
                 <span className="h-5 w-5 shrink-0 animate-spin rounded-full border-2 border-emerald-300 border-t-emerald-600" />
@@ -559,7 +563,17 @@ export default function ApprovalDetail({ id }: { id: string }) {
             )}
 
             <div className="mt-5 border-t border-slate-100 pt-4">
-              {pending && !done ? (
+              {pending && counting ? (
+                <div>
+                  <p className="text-sm font-medium text-slate-700">Approval scheduled</p>
+                  <p className="mt-0.5 text-xs text-slate-400">
+                    Booking starts when the timer runs out. Undo to keep this trip pending.
+                  </p>
+                  <InlineApprovalCountdown entryKey={pendingKey('booking', b.id)} className="mt-3" />
+                </div>
+              ) : pending && autoBooking ? (
+                <p className="text-sm font-medium text-slate-700">Booking with the supplier…</p>
+              ) : pending && !done ? (
                 <>
                   <label className="mb-1 block text-sm font-medium text-slate-700">
                     Add a comment{' '}

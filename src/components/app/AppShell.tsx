@@ -13,6 +13,7 @@ import { AccountingAutoSync } from './AccountingAutoSync';
 import { WelcomeFlow } from './WelcomeFlow';
 import { SetupWizard, DepartmentSetup } from './SetupWizard';
 import { HomeCityGate } from './HomeCityGate';
+import { ApprovalUndoToasts } from './ApprovalUndo';
 import { clearSignedIn } from '@/lib/session';
 import { authLogout } from '@/lib/auth/client';
 import {
@@ -550,6 +551,9 @@ export default function AppShell({ children }: { children: ReactNode }) {
       {/* Headless engine: auto-posts approved expenses to the connected
           accounting system and removes rejected ones. Admin-only (self-gated). */}
       <AccountingAutoSync />
+
+      {/* Approval undo window: live countdowns follow the manager across pages. */}
+      <ApprovalUndoToasts />
     </div>
   );
 }
