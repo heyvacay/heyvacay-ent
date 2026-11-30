@@ -7,6 +7,8 @@
  * real API is a route-level change only.
  */
 
+import { sortByCloseness } from './diningTime';
+
 export interface MockRestaurant {
   id: string;
   name: string;
@@ -125,6 +127,10 @@ export function mockAvailability(
     partySize,
     requestedTime: time,
     requestedAvailable,
-    slots: slots.filter((s) => s.available && s.time !== time).slice(0, 8),
+    // Nearest-first, like the live path.
+    slots: sortByCloseness(
+      slots.filter((s) => s.available && s.time !== time),
+      time
+    ).slice(0, 16),
   };
 }

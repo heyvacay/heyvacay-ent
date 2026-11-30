@@ -1,9 +1,9 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import { useStore } from '@/lib/store';
-import { cancelRestaurant, type Restaurant } from '@/lib/restaurants';
+import { cancelRestaurant, prefetchRestaurantSearch, type Restaurant } from '@/lib/restaurants';
 import {
   listReservations,
   setReservationStatus,
@@ -13,7 +13,14 @@ import {
 import { FOOD_GENRES } from '@/lib/events';
 import { Button, Field, Input, Select, PageHeader, cn } from '@/components/app/ui';
 import { DiningSearchBox } from '@/components/app/DiningSearchBox';
-import { todayISO, shortDate } from '@/lib/format';
+import { shortDate, time12h } from '@/lib/format';
+import {
+  DiningDateInput,
+  DiningTimeSelect,
+  DiningWhenError,
+  useDiningClock,
+} from '@/components/app/DiningWhenFields';
+import { clampDiningWhen, defaultDiningWhen, diningWhenError } from '@/lib/diningTime';
 import { Sparkles, Calendar } from '@/components/icons';
 
 /**
@@ -26,10 +33,12 @@ export default function RestaurantsPage() {
   const router = useRouter();
   const scope = state.company.id;
 
-  // Warm the OpenTable directory cache so the first search is fast.
+  // Warm the OpenTable directory cache so the first search is fast, and load
+  // the results route's code now so "Find tables" switches screens instantly.
   useEffect(() => {
     fetch('/api/restaurants/warm').catch(() => {});
-  }, []);
+    router.prefetch('/app/restaurants/results');
+  }, [router]);
 
   const [reservations, setReservations] = useState<DiningReservation[]>([]);
   const refreshReservations = () => setReservations(listReservations(scope, activeUser.id));
@@ -55,9 +64,21 @@ export default function RestaurantsPage() {
   const [lat, setLat] = useState<number | undefined>();
   const [lng, setLng] = useState<number | undefined>();
   const [genre, setGenre] = useState('');
-  const [date, setDate] = useState(todayISO());
-  const [time, setTime] = useState('19:00');
+  const now = useDiningClock();
+  // Default to tonight at 7 — or the next open slot if that's passed, or
+  // tomorrow once today is over.
+  const [when, setWhen] = useState(() => defaultDiningWhen());
+  const { date, time } = when;
+  const whenErr = diningWhenError(date, time, now);
   const [party, setParty] = useState(2);
+  const [navigating, startNav] = useTransition();
+  const cityQuery = city.split(',')[0].trim();
+
+  // Start the directory search as soon as there's a city — by the time the
+  // traveler clicks "Find tables" the results page usually has it already.
+  useEffect(() => {
+    prefetchRestaurantSearch(cityQuery, genre || undefined, undefined, { lat, lng });
+  }, [cityQuery, genre, lat, lng]);
 
   const buildUrl = (extra?: Record<string, string>) => {
     const p = new URLSearchParams({
@@ -74,10 +95,15 @@ export default function RestaurantsPage() {
   };
 
   const goSearch = () => {
-    if (city.trim().length < 2) return;
-    router.push(buildUrl());
+    if (city.trim().length < 2 || whenErr) return;
+    prefetchRestaurantSearch(cityQuery, genre || undefined, undefined, { lat, lng });
+    startNav(() => router.push(buildUrl()));
   };
-  const goRestaurant = (r: Restaurant) => router.push(buildUrl({ name: r.name, rid: r.id }));
+  const goRestaurant = (r: Restaurant) => {
+    if (whenErr) return;
+    prefetchRestaurantSearch(cityQuery, genre || undefined, r.name, { lat, lng });
+    startNav(() => router.push(buildUrl({ name: r.name, rid: r.id })));
+  };
 
   return (
     <div>
@@ -123,10 +149,21 @@ export default function RestaurantsPage() {
               </Field>
             </div>
             <Field label="Date">
-              <Input type="date" value={date} onChange={(e) => setDate(e.target.value)} />
+              <DiningDateInput
+                value={date}
+                now={now}
+                invalid={!!whenErr}
+                onChange={(d) => d && setWhen(clampDiningWhen(d, time, now))}
+              />
             </Field>
             <Field label="Time">
-              <Input type="time" value={time} onChange={(e) => setTime(e.target.value)} />
+              <DiningTimeSelect
+                date={date}
+                value={time}
+                now={now}
+                invalid={!!whenErr}
+                onChange={(t) => setWhen({ date, time: t })}
+              />
             </Field>
             <Field label="Guests">
               <Input type="number" value={party} onChange={(e) => setParty(Number(e.target.value) || 1)} />
@@ -144,10 +181,30 @@ export default function RestaurantsPage() {
                 ))}
               </Select>
             </Field>
-            <Button className="sm:mb-0.5" onClick={goSearch} disabled={city.trim().length < 2}>
-              Find tables
+            <Button
+              className="min-w-[9.5rem] sm:mb-0.5"
+              onClick={goSearch}
+              disabled={city.trim().length < 2 || !!whenErr || navigating}
+            >
+              {navigating ? (
+                <>
+                  <span className="h-4 w-4 animate-spin rounded-full border-2 border-navy-deep/30 border-t-navy-deep" />
+                  Finding tables…
+                </>
+              ) : (
+                'Find tables'
+              )}
             </Button>
           </div>
+          <DiningWhenError
+            className="mt-3"
+            message={whenErr}
+            fixLabel={(() => {
+              const next = defaultDiningWhen(now, time);
+              return `Use ${next.date === date ? '' : shortDate(next.date) + ', '}${time12h(next.time)}`;
+            })()}
+            onFix={() => setWhen(defaultDiningWhen(now, time))}
+          />
         </div>
       </div>
 
