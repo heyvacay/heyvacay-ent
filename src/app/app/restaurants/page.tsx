@@ -7,6 +7,7 @@ import { cancelRestaurant, type Restaurant } from '@/lib/restaurants';
 import {
   listReservations,
   setReservationStatus,
+  syncReservations,
   type DiningReservation,
 } from '@/lib/diningReservations';
 import { FOOD_GENRES } from '@/lib/events';
@@ -34,6 +35,8 @@ export default function RestaurantsPage() {
   const refreshReservations = () => setReservations(listReservations(scope, activeUser.id));
   useEffect(() => {
     refreshReservations();
+    // Pull reservations made on other devices (and upload any made here offline).
+    void syncReservations(scope);
     const on = () => refreshReservations();
     window.addEventListener('hv-dining-change', on);
     return () => window.removeEventListener('hv-dining-change', on);
