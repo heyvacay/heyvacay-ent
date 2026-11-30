@@ -8,7 +8,9 @@
     "build": "next build",
     "start": "next start",
     "lint": "next lint",
-    "type-check": "tsc --noEmit"
+    "type-check": "tsc --noEmit",
+    "test:reporting": "tsc -p tests/tsconfig.json && node --test .test-build/tests/reporting.test.js",
+    "test": "npm run test:reporting"
   },
   "dependencies": {
     "@aws-sdk/client-dynamodb": "^3.705.0",
