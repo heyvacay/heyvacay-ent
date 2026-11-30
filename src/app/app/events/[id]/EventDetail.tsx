@@ -38,6 +38,7 @@ import {
   Select,
   cn,
 } from '@/components/app/ui';
+import { MoneyInput } from '@/components/app/MoneyInput';
 import { shortDate, money, todayISO } from '@/lib/format';
 import { hotelNeed } from '@/lib/hotelNeed';
 import { EventChat } from '@/components/app/EventChat';
@@ -1380,18 +1381,9 @@ function RoomPolicyCard({
         </p>
         {isAdmin && (
           <div className="mt-2 flex items-center gap-2">
-            <input
-              type="number"
-              defaultValue={e.budget ?? ''}
-              placeholder="Set budget (USD)"
-              onBlur={(ev) =>
-                setEventBudget(
-                  e.id,
-                  ev.target.value ? Number(ev.target.value) : undefined,
-                  !!e.smartPlanning
-                )
-              }
-              className="w-40 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm text-slate-900 outline-none focus:border-brand"
+            <EventBudgetInput
+              initial={e.budget}
+              onCommit={(v) => setEventBudget(e.id, v, !!e.smartPlanning)}
             />
             <label className="flex items-center gap-1.5 text-xs text-slate-600">
               <input
@@ -1575,5 +1567,29 @@ function RestaurantInfoModal({
         </div>
       </div>
     </div>
+  );
+}
+
+/** Event budget field: comma-formatted, saved when the field loses focus or on Enter. */
+function EventBudgetInput({
+  initial,
+  onCommit,
+}: {
+  initial?: number;
+  onCommit: (value: number | undefined) => void;
+}) {
+  const [val, setVal] = useState<number | undefined>(initial);
+  return (
+    <MoneyInput
+      value={val}
+      onValueChange={setVal}
+      placeholder="Set budget"
+      onBlur={() => onCommit(val)}
+      onKeyDown={(ev) => {
+        if (ev.key === 'Enter') (ev.currentTarget as HTMLInputElement).blur();
+      }}
+      wrapperClassName="w-40"
+      className="py-1.5"
+    />
   );
 }

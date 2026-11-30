@@ -11,6 +11,7 @@ import { money, num, todayISO } from '@/lib/format';
 import type { OnboardingProfile } from '@/lib/types';
 import { pushSignupToCrm } from '@/lib/crmBridge';
 import { POINTS_RATE } from '@/lib/rewards';
+import { MoneyInput } from '@/components/app/MoneyInput';
 import { SignupVerify } from '@/components/app/SignupVerify';
 import { TravelHistoryForm } from '@/components/app/TravelHistoryForm';
 import type { TravelHistory } from '@/lib/travelHistory';
@@ -568,22 +569,11 @@ export default function SignupPage() {
                 <label className="mb-1.5 block text-xs font-medium text-slate-500">
                   Or enter a custom amount
                 </label>
-                <div className="relative">
-                  <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400">
-                    $
-                  </span>
-                  <Input
-                    type="text"
-                    inputMode="numeric"
-                    className="pl-7"
-                    placeholder="e.g. 2,500,000"
-                    value={form.annualSpend ? form.annualSpend.toLocaleString('en-US') : ''}
-                    onChange={(e) => {
-                      const n = Number(e.target.value.replace(/[^0-9]/g, ''));
-                      set('annualSpend', Number.isFinite(n) ? n : 0);
-                    }}
-                  />
-                </div>
+                <MoneyInput
+                  placeholder="e.g. 2,500,000"
+                  value={form.annualSpend || undefined}
+                  onValueChange={(v) => set('annualSpend', v ?? 0)}
+                />
               </div>
               <div className="mt-4 flex items-start gap-2 rounded-xl bg-brand/8 px-4 py-3 text-sm text-slate-600">
                 <Sparkles className="mt-0.5 h-4 w-4 shrink-0 text-brand-dark" />

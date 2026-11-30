@@ -13,6 +13,7 @@ import {
   Select,
   cn,
 } from '@/components/app/ui';
+import { MoneyInput, NumberField } from '@/components/app/MoneyInput';
 import { money } from '@/lib/format';
 import { companyAccountNumber } from '@/components/app/AppShell';
 import {
@@ -334,10 +335,9 @@ function NewCompanyWizard({
                 </Select>
               </Field>
               <Field label="Employees">
-                <Input
-                  type="number"
+                <NumberField
                   value={form.employees}
-                  onChange={(e) => set('employees', Number(e.target.value))}
+                  onValueChange={(v) => set('employees', v ?? 0)}
                 />
               </Field>
               <Field label="Headquarters">
@@ -457,10 +457,9 @@ function NewCompanyWizard({
             <div className="space-y-5">
               <div className="grid gap-4 sm:grid-cols-2">
                 <Field label="Est. annual travel spend">
-                  <Input
-                    type="number"
+                  <MoneyInput
                     value={form.annualSpend}
-                    onChange={(e) => set('annualSpend', Number(e.target.value))}
+                    onValueChange={(v) => set('annualSpend', v ?? 0)}
                   />
                 </Field>
                 <Field label="Account manager">

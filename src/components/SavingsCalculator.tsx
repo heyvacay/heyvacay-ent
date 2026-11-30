@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import { Sparkles } from '@/components/icons';
+import { MoneyInput } from '@/components/app/MoneyInput';
 
 const PRESETS = [100_000, 500_000, 1_000_000, 5_000_000];
 const money = (n: number) => `$${Math.round(n).toLocaleString('en-US')}`;
@@ -43,18 +44,14 @@ export function SavingsCalculator() {
         <label className="mb-1.5 block text-center text-xs font-medium text-slate-500">
           Or enter a custom amount
         </label>
-        <div className="relative">
-          <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400">$</span>
-          <input
-            type="text"
-            inputMode="numeric"
-            value={spend ? spend.toLocaleString('en-US') : ''}
-            onChange={(e) => setSpend(Number(e.target.value.replace(/[^0-9]/g, '')) || 0)}
-            onFocus={(e) => e.currentTarget.select()}
-            placeholder="2,500,000"
-            className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 pl-7 text-center text-sm text-slate-900 placeholder:text-slate-400 outline-none focus:border-brand focus:ring-2 focus:ring-brand/20"
-          />
-        </div>
+        <MoneyInput
+          value={spend || undefined}
+          onValueChange={(v) => setSpend(v ?? 0)}
+          onFocus={(e) => e.currentTarget.select()}
+          placeholder="2,500,000"
+          aria-label="Annual travel spend"
+          className="py-3 text-base font-semibold"
+        />
       </div>
 
       <div className="mt-6 rounded-2xl bg-brand/8 p-6 text-center">

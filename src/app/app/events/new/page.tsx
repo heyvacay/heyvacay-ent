@@ -6,6 +6,7 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { useStore } from '@/lib/store';
 import { useEvents } from '@/lib/eventsStore';
 import { Button, Card, Field, Input, cn } from '@/components/app/ui';
+import { MoneyInput } from '@/components/app/MoneyInput';
 import { HotelAllowPicker, type AllowHotel } from '@/components/app/HotelAllowPicker';
 import { startHotels, getHotelDetail, type HotelPlace } from '@/lib/search';
 import { CityPicker } from '@/components/app/CityPicker';
@@ -723,10 +724,9 @@ export default function NewEventPage() {
                 {budgetOn && (
                   <div className="mt-3 space-y-3">
                     <Field label="Event budget (total, USD)">
-                      <Input
-                        type="number"
-                        value={budgetAmt}
-                        onChange={(e) => setBudgetAmt(Number(e.target.value) || 0)}
+                      <MoneyInput
+                        value={budgetAmt || undefined}
+                        onValueChange={(v) => setBudgetAmt(v ?? 0)}
                       />
                     </Field>
                     {guidance && guidance.over ? (

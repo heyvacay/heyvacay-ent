@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import { useCrm } from '@/lib/crmStore';
 import { Badge, Button, Card, Field, Input, PageHeader, Select } from '@/components/app/ui';
+import { MoneyInput } from '@/components/app/MoneyInput';
 import { money } from '@/lib/format';
 import { ME, isCrmAdmin, type RepRole } from '@/lib/crm';
 
@@ -54,7 +55,7 @@ export default function TeamPage() {
                 {ROLES.map((r) => <option key={r}>{r}</option>)}
               </Select>
             </Field>
-            <Field label="Annual quota (ACV)"><Input type="number" value={form.quota} onChange={(e) => setForm({ ...form, quota: Number(e.target.value) })} /></Field>
+            <Field label="Annual quota (ACV)"><MoneyInput value={form.quota} onValueChange={(v) => setForm({ ...form, quota: v ?? 0 })} /></Field>
           </div>
           <div className="mt-5"><Button onClick={create} disabled={!form.name.trim()}>Add rep</Button></div>
         </Card>
@@ -82,13 +83,12 @@ export default function TeamPage() {
                       </Select>
                     </span>
                     <span className="inline-flex items-center gap-1">
-                      <span className="text-sm text-slate-400">$</span>
-                      <input
-                        type="number"
+                      <MoneyInput
                         value={r.quota}
-                        onChange={(e) => updateRep(r.name, { quota: Number(e.target.value) })}
+                        onValueChange={(v) => updateRep(r.name, { quota: v ?? 0 })}
                         onFocus={(e) => e.currentTarget.select()}
-                        className="w-32 rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-sm text-slate-900 outline-none focus:border-brand focus:ring-2 focus:ring-brand/25 dark:border-white/15 dark:bg-white/10 dark:text-white"
+                        wrapperClassName="w-36"
+                        className="py-1.5"
                       />
                     </span>
                     {r.name !== ME && (

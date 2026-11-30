@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from 'react';
 import { Button, Field, Input, Select, cn } from '@/components/app/ui';
+import { MoneyInput } from '@/components/app/MoneyInput';
 import { useCrm } from '@/lib/crmStore';
 import { contractPdf } from '@/lib/pdf';
 import { money, todayISO } from '@/lib/format';
@@ -247,11 +248,10 @@ export function ContractWizard({
                   />
                 </Field>
                 <Field label="Platform fee /yr">
-                  <Input
-                    type="number"
+                  <MoneyInput
                     value={terms.platformFee}
                     disabled={terms.pricingModel === 'commission'}
-                    onChange={(e) => set('platformFee', Number(e.target.value))}
+                    onValueChange={(v) => set('platformFee', v ?? 0)}
                   />
                 </Field>
                 <Field label="Customer discount %">
