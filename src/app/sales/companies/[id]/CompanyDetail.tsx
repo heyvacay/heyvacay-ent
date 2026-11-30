@@ -125,6 +125,11 @@ export default function CompanyDetail({ id }: { id: string }) {
   const linked = useAppLink(id);
 
   const [tab, setTab] = useState<Tab>('overview');
+  // ?tab=deals etc. (e.g. from Nova's global search) opens that tab.
+  useEffect(() => {
+    const t = new URLSearchParams(window.location.search).get('tab');
+    if (TABS.some((x) => x.key === t)) setTab(t as Tab);
+  }, [id]);
   const [wizard, setWizard] = useState(false);
 
   // Account-access audit: a reason is required before entering a customer's
