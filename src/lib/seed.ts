@@ -10,6 +10,7 @@ import type {
 } from './types';
 import { addDays, todayISO } from './format';
 import { demoReceiptSvg } from './demoReceipts';
+import { DEMO_AUTO_POLICY } from './autoPolicyDemo';
 
 const T = todayISO();
 
@@ -387,6 +388,7 @@ export const SEED: AppState = {
   accountingMap: DEFAULT_GL,
   history,
   activeUserId: 'u_admin',
+  autoPolicy: DEMO_AUTO_POLICY,
 };
 
 /** Sample search results for the booking flow (mock inventory). */

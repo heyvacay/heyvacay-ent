@@ -6,7 +6,9 @@ import { CelebrationOverlay } from './CelebrationOverlay';
 import { Button, Field, Input, cn } from './ui';
 import { useStore } from '@/lib/store';
 import { sendEmail } from '@/lib/email';
-import type { SignInMethod } from '@/lib/types';
+import type { AutoPolicyMode, SignInMethod } from '@/lib/types';
+import { AutoPolicySetupStep } from './AutoPolicies';
+import { AUTO_POLICY_MODES } from '@/lib/autoPolicy';
 import {
   Sparkles,
   Shield,
@@ -29,13 +31,14 @@ import {
  * viewing-as, when company.setup.required && !completedAt.
  */
 
-type StepKey = 'intro' | 'signin' | 'approval' | 'departments' | 'invite' | 'review';
+type StepKey = 'intro' | 'signin' | 'approval' | 'departments' | 'autopolicy' | 'invite' | 'review';
 
 const STEPS: { key: StepKey; label: string }[] = [
   { key: 'intro', label: 'Welcome' },
   { key: 'signin', label: 'How your team joins' },
   { key: 'approval', label: 'Approvals' },
   { key: 'departments', label: 'Departments' },
+  { key: 'autopolicy', label: 'Budget & auto policies' },
   { key: 'invite', label: 'Invite admins' },
   { key: 'review', label: 'Review' },
 ];
@@ -90,7 +93,7 @@ const INTRO_CARDS: { Icon: typeof Globe; title: string; desc: string }[] = [
 ];
 
 export function SetupWizard({ onDone }: { onDone: () => void }) {
-  const { state, activeUser, setCompanySetup, setCompanyApprovalMode, completeSetup, inviteUser, setIntegrationStatus } =
+  const { state, activeUser, setCompanySetup, setCompanyApprovalMode, completeSetup, inviteUser, setIntegrationStatus, autoPolicy, setAutoPolicyMode, setScopedBudget } =
     useStore();
   const company = state.company;
   const firstName = (activeUser.name ?? 'there').trim().split(' ')[0] || 'there';
@@ -120,6 +123,17 @@ export function SetupWizard({ onDone }: { onDone: () => void }) {
     setup.departments?.length ? setup.departments : ['Engineering', 'Sales', 'Operations']
   );
   const [deptInput, setDeptInput] = useState('');
+  // Budget & auto policies step.
+  const [autoMode, setAutoMode] = useState<AutoPolicyMode>(
+    state.autoPolicy?.mode && state.autoPolicy.mode !== 'off' ? state.autoPolicy.mode : 'recommend'
+  );
+  const existingAnnual = state.budgets.find((b) => b.scope === 'company')?.limit ?? 0;
+  const [annualBudget, setAnnualBudget] = useState(existingAnnual > 0 ? String(existingAnnual) : '');
+  const saveAutoPolicy = () => {
+    if (autoPolicy.mode !== autoMode) setAutoPolicyMode(autoMode);
+    const n = Math.round(Number(annualBudget));
+    if (n > 0 && n !== existingAnnual) setScopedBudget('company', null, n, 'Company — annual T&E');
+  };
   const [invites, setInvites] = useState<{ name: string; email: string }[]>([]);
   const [inviteName, setInviteName] = useState('');
   const [inviteEmail, setInviteEmail] = useState('');
@@ -171,6 +185,8 @@ export function SetupWizard({ onDone }: { onDone: () => void }) {
       setCompanyApprovalMode(requireApproval ? 'pre_approval' : 'open');
     } else if (step.key === 'departments') {
       setCompanySetup({ departments });
+    } else if (step.key === 'autopolicy') {
+      saveAutoPolicy();
     }
   };
 
@@ -218,6 +234,7 @@ export function SetupWizard({ onDone }: { onDone: () => void }) {
     // step's handler was skipped by non-linear navigation.
     setCompanySetup({ requireApproval });
     setCompanyApprovalMode(requireApproval ? 'pre_approval' : 'open');
+    saveAutoPolicy();
     completeSetup(activeUser.name);
     setDone(true);
   };
@@ -487,6 +504,15 @@ export function SetupWizard({ onDone }: { onDone: () => void }) {
               </div>
             )}
 
+            {step.key === 'autopolicy' && (
+              <AutoPolicySetupStep
+                mode={autoMode}
+                onMode={setAutoMode}
+                budget={annualBudget}
+                onBudget={setAnnualBudget}
+              />
+            )}
+
             {step.key === 'invite' && (
               <div>
                 <h1 className="font-display text-2xl font-bold text-slate-900 dark:text-white">
@@ -528,6 +554,10 @@ export function SetupWizard({ onDone }: { onDone: () => void }) {
                   </ReviewRow>
                   <ReviewRow label="Approvals">{requireApproval ? 'Trips need approval' : 'Book freely (in policy)'}</ReviewRow>
                   <ReviewRow label="Departments">{departments.length ? departments.join(', ') : 'None yet'}</ReviewRow>
+                  <ReviewRow label="Auto policies">
+                    {AUTO_POLICY_MODES.find((m) => m.value === autoMode)?.label}
+                    {Number(annualBudget) > 0 && ` · $${Math.round(Number(annualBudget)).toLocaleString('en-US')} annual budget`}
+                  </ReviewRow>
                   <ReviewRow label="Admin invites">{invites.length ? `${invites.length} to send` : 'None'}</ReviewRow>
                 </dl>
               </div>

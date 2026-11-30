@@ -11,6 +11,20 @@ import {
   StatCard,
 } from '@/components/app/ui';
 import { money, pct } from '@/lib/format';
+import { AllocationSummary, OverrunModal } from '@/components/app/BudgetAllocation';
+import {
+  checkChildOverrun,
+  checkCompanyBelowDepartments,
+  type AllocationTrim,
+  type OverrunCheck,
+} from '@/lib/budgetAllocation';
+
+/** A budget save waiting on the over-allocation prompt. */
+interface PendingSave {
+  check: OverrunCheck;
+  save: (limit: number) => void;
+  applyTrims: (trims: AllocationTrim[]) => void;
+}
 
 function BudgetRow({
   id,
@@ -134,6 +148,78 @@ export default function BudgetsPage() {
   const budgetForDept = (d: string) =>
     state.budgets.find((b) => b.scope === 'department' && b.refId === d);
 
+  // Smart allocation: before saving a budget that would over-allocate its
+  // parent (departments > company, or a team's employees > their department),
+  // prompt with a recommended figure instead of silently saving.
+  const [pending, setPending] = useState<PendingSave | null>(null);
+  const deptBudgets = state.budgets.filter((b) => b.scope === 'department' && !!b.refId);
+  const deptPeers = (except?: string) =>
+    deptBudgets
+      .filter((b) => b.refId !== except && b.limit > 0)
+      .map((b) => ({
+        id: b.refId as string,
+        label: b.label || (b.refId as string),
+        limit: b.limit,
+        spent: spentForScope('department', b.refId),
+      }));
+  const trimDepartments = (trims: AllocationTrim[]) =>
+    trims.forEach((t) => setScopedBudget('department', t.id, t.after, t.label));
+
+  const saveDept = (d: string, limit: number) => {
+    const save = (v: number) => setScopedBudget('department', d, v, d);
+    const check = checkChildOverrun({
+      parentLabel: 'company',
+      parentLimit: companyLimit,
+      childLabel: d,
+      proposed: limit,
+      spent: spentForScope('department', d),
+      others: deptPeers(d),
+    });
+    if (check) setPending({ check, save, applyTrims: trimDepartments });
+    else save(limit);
+  };
+
+  const saveEmployee = (uid: string, name: string, dept: string, limit: number) => {
+    const save = (v: number) => setScopedBudget('employee', uid, v, name);
+    const deptLimit = budgetForDept(dept)?.limit ?? 0;
+    const peers = state.budgets
+      .filter((b) => b.scope === 'employee' && b.refId && b.refId !== uid && b.limit > 0)
+      .filter((b) => state.users.find((u) => u.id === b.refId)?.department === dept)
+      .map((b) => ({
+        id: b.refId as string,
+        label: state.users.find((u) => u.id === b.refId)?.name ?? b.label,
+        limit: b.limit,
+        spent: spentForScope('employee', b.refId),
+      }));
+    const check = checkChildOverrun({
+      parentLabel: `${dept} department`,
+      parentLimit: deptLimit,
+      childLabel: name,
+      proposed: limit,
+      spent: spentForScope('employee', uid),
+      others: peers,
+    });
+    if (check)
+      setPending({
+        check,
+        save,
+        applyTrims: (trims) => trims.forEach((t) => setScopedBudget('employee', t.id, t.after, t.label)),
+      });
+    else save(limit);
+  };
+
+  const saveCompany = (id: string, limit: number) => {
+    const save = (v: number) => updateBudgetLimit(id, v);
+    const check = checkCompanyBelowDepartments({
+      companyLabel: 'company',
+      proposed: limit,
+      spent: companySpend,
+      departments: deptPeers(),
+    });
+    if (check) setPending({ check, save, applyTrims: trimDepartments });
+    else save(limit);
+  };
+
   return (
     <div>
       <PageHeader
@@ -172,7 +258,7 @@ export default function BudgetsPage() {
                 label={company.label}
                 limit={company.limit}
                 spent={companySpend}
-                onSave={updateBudgetLimit}
+                onSave={saveCompany}
               />
             </div>
           ) : (
@@ -189,6 +275,11 @@ export default function BudgetsPage() {
         </Card>
       )}
 
+      <AllocationSummary
+        companyLimit={companyLimit}
+        departments={deptBudgets.map((b) => ({ label: b.label || (b.refId as string), limit: b.limit }))}
+      />
+
       <Card className="mt-6">
         <h2 className="mb-1 font-display text-lg font-bold text-slate-900">
           {fullAccess ? 'By department' : 'Your team'}
@@ -203,7 +294,7 @@ export default function BudgetsPage() {
                 label={d}
                 limit={b?.limit ?? 0}
                 spent={spentForScope('department', d)}
-                onSave={(_id, limit) => setScopedBudget('department', d, limit, d)}
+                onSave={(_id, limit) => saveDept(d, limit)}
               />
             );
           })}
@@ -228,12 +319,32 @@ export default function BudgetsPage() {
                 label={`${u.name} · ${u.department}`}
                 limit={b?.limit ?? 0}
                 spent={spentForScope('employee', u.id)}
-                onSave={(_id, limit) => setScopedBudget('employee', u.id, limit, u.name)}
+                onSave={(_id, limit) => saveEmployee(u.id, u.name, u.department, limit)}
               />
             );
           })}
         </div>
       </Card>
+
+      {pending && (
+        <OverrunModal
+          check={pending.check}
+          onCancel={() => setPending(null)}
+          onSaveAnyway={() => {
+            pending.save(pending.check.proposed);
+            setPending(null);
+          }}
+          onUseRecommended={(v) => {
+            pending.save(v);
+            setPending(null);
+          }}
+          onTrim={(trims) => {
+            pending.applyTrims(trims);
+            pending.save(pending.check.proposed);
+            setPending(null);
+          }}
+        />
+      )}
     </div>
   );
 }

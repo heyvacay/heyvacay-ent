@@ -14,6 +14,8 @@ import { WelcomeFlow } from './WelcomeFlow';
 import { SetupWizard, DepartmentSetup } from './SetupWizard';
 import { HomeCityGate } from './HomeCityGate';
 import { ApprovalUndoToasts } from './ApprovalUndo';
+import { NotificationBell } from './NotificationBell';
+import { BudgetGuard } from './BudgetGuard';
 import { clearSignedIn } from '@/lib/session';
 import { authLogout } from '@/lib/auth/client';
 import {
@@ -413,6 +415,7 @@ export default function AppShell({ children }: { children: ReactNode }) {
           </div>
 
           <div className="ml-auto flex items-center gap-3">
+            <NotificationBell />
             <ThemeToggle />
             <label className="hidden items-center gap-2 text-xs text-slate-400 sm:flex">
               Viewing as
@@ -554,6 +557,8 @@ export default function AppShell({ children }: { children: ReactNode }) {
 
       {/* Approval undo window: live countdowns follow the manager across pages. */}
       <ApprovalUndoToasts />
+      {/* Headless engine: budget alerts + auto policies (see lib/autoPolicy). */}
+      <BudgetGuard />
     </div>
   );
 }

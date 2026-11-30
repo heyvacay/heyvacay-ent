@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useStore } from '@/lib/store';
 import { Badge, Button, Card, PageHeader, ProgressBar, cn } from '@/components/app/ui';
 import { Check, Shield, Users, Wallet, Globe, Lock, ArrowRight, Sparkles } from '@/components/icons';
+import { AutoPoliciesCard } from '@/components/app/AutoPolicies';
 
 /**
  * Guided setup / integration flow. Walks an admin (or a sales agent sitting
@@ -203,6 +204,8 @@ export default function SetupPage() {
           </div>
         )}
       </Card>
+
+      <AutoPoliciesCard compact />
 
       <div className="space-y-3">
         {steps.map((s) => {
