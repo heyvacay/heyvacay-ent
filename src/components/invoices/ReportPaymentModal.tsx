@@ -2,17 +2,18 @@
 
 import { MoneyInput } from '@/components/app/MoneyInput';
 import { useRef, useState } from 'react';
-import { Button, Field, Input, Select, cn } from '@/components/app/ui';
+import { Button, Field, Input, cn } from '@/components/app/ui';
+import { Landmark } from 'lucide-react';
 import { Check, Receipt } from '@/components/icons';
 import { money2, todayISO, uid } from '@/lib/format';
 import { compressImageDataUrl } from '@/lib/imageCompress';
 import { runInvoiceOp } from '@/lib/invoiceSync';
 import {
-  PAYMENT_METHODS,
+  ACCEPTED_PAYMENT_LABEL,
+  ACCEPTED_PAYMENT_METHOD,
   REMIT,
   round2,
   type InvoiceView,
-  type PaymentMethod,
   type ProofMeta,
 } from '@/lib/sharedInvoices';
 import { BalanceSummary, FormError, Modal, TextArea } from './InvoiceUi';
@@ -52,7 +53,7 @@ export function ReportPaymentModal({
   const inv = view.inv;
   const [amount, setAmount] = useState<string>(String(round2(Math.max(0, view.balance))));
   const [sentDate, setSentDate] = useState(todayISO());
-  const [method, setMethod] = useState<PaymentMethod>('ACH');
+  const method = ACCEPTED_PAYMENT_METHOD;
   const [memo, setMemo] = useState(inv.number);
   const [note, setNote] = useState('');
   const [proof, setProof] = useState<ProofMeta | null>(null);
@@ -191,12 +192,11 @@ export function ReportPaymentModal({
             <Field label="Date sent">
               <Input type="date" value={sentDate} max={todayISO()} onChange={(e) => setSentDate(e.target.value)} />
             </Field>
-            <Field label="Payment method">
-              <Select value={method} onChange={(e) => setMethod(e.target.value as PaymentMethod)}>
-                {PAYMENT_METHODS.map((m) => (
-                  <option key={m}>{m}</option>
-                ))}
-              </Select>
+            <Field label="Payment method" hint="The only payment method we accept right now.">
+              <div className="flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm font-medium text-slate-700">
+                <Landmark className="h-4 w-4 text-brand-dark" />
+                {ACCEPTED_PAYMENT_LABEL}
+              </div>
             </Field>
             <Field label="Memo / reference used" hint="Exactly as entered on the transfer — it's how we match it.">
               <Input value={memo} onChange={(e) => setMemo(e.target.value)} placeholder={inv.number} />
@@ -271,7 +271,7 @@ export function ReportPaymentModal({
               rows={2}
               value={note}
               onChange={(e) => setNote(e.target.value)}
-              placeholder="e.g. Paid together with INV-0004 in one wire."
+              placeholder="e.g. Paid together with INV-0004 in one ACH transfer."
             />
           </Field>
           <FormError>{error}</FormError>

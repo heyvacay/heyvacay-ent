@@ -106,7 +106,7 @@ export function ConfirmPaymentModal({
           ) : (
             <p className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-sm text-slate-500">
               No payment report from the customer — recording a payment received directly (e.g. a
-              check or a wire without a heads-up).
+              an ACH deposit that arrived without a heads-up).
             </p>
           )}
           <div className="grid gap-3 sm:grid-cols-3">
@@ -135,7 +135,7 @@ export function ConfirmPaymentModal({
               rows={3}
               value={comments}
               onChange={(e) => setComments(e.target.value)}
-              placeholder="e.g. Wire matched in Chase at 2:14 PM, memo correct. Bank fee of $15 deducted by sender."
+              placeholder="e.g. ACH matched in Chase at 2:14 PM, memo correct. Bank fee of $15 deducted by sender."
             />
           </Field>
           {view.lateFee > 0 && (
@@ -246,7 +246,7 @@ export function RejectReportModal({
         rows={3}
         value={note}
         onChange={(e) => setNote(e.target.value)}
-        placeholder="e.g. No wire with memo INV-0003 has arrived as of today — can you send the Fed reference number?"
+        placeholder="e.g. No ACH deposit with memo INV-0003 has arrived as of today — can you send the trace number?"
       />
       <FormError>{error}</FormError>
     </Modal>

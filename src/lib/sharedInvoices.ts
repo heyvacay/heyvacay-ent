@@ -81,6 +81,12 @@ export interface ProofMeta {
 
 export const PAYMENT_METHODS = ['ACH', 'Wire transfer', 'Check', 'Credit card', 'Other'] as const;
 export type PaymentMethod = (typeof PAYMENT_METHODS)[number];
+/**
+ * The only way customers may pay invoices today: ACH (direct deposit). Other
+ * methods aren't KYC-approved yet. Older records may still show other methods.
+ */
+export const ACCEPTED_PAYMENT_METHOD: PaymentMethod = 'ACH';
+export const ACCEPTED_PAYMENT_LABEL = 'ACH (direct deposit)';
 
 /** "We sent the payment" — submitted by the customer from Enterprise. */
 export interface PaymentReport {
@@ -623,6 +629,8 @@ export function applyInvoiceOp(
       if (current.voided) fail('This invoice was voided.');
       const r = op.report;
       if (!r?.id) fail('Missing report.');
+      if (r.method !== ACCEPTED_PAYMENT_METHOD)
+        fail('We only accept ACH (direct deposit) payments right now.');
       if (!String(r.memo || '').trim()) fail('Add the memo / reference you used.');
       if (!(Number(r.amount) > 0)) fail('Enter the amount you sent.');
       if (!/^\d{4}-\d{2}-\d{2}$/.test(r.sentDate || '')) fail('Enter the date you sent it.');

@@ -432,7 +432,7 @@ function remittance(c: Ctx, inv: SharedInvoice) {
   c.pdf.setDrawColor(...LINE);
   c.pdf.setLineWidth(0.8);
   c.pdf.roundedRect(M, top, CW, 92, 8, 8, 'S');
-  label(c, 'How to pay - bank transfer (ACH / wire)', M + 14, top + 18);
+  label(c, 'How to pay - ACH (direct deposit) only', M + 14, top + 18);
   const rows: [string, string][] = [
     ['Beneficiary', REMIT.entity],
     ['Bank', REMIT.bankName],

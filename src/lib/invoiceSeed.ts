@@ -44,7 +44,7 @@ function proofSvg(o: { amount: string; ref: string; date: string; from: string }
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="640" height="420" viewBox="0 0 640 420">
 <rect width="640" height="420" rx="18" fill="#ffffff"/>
 <rect width="640" height="72" rx="18" fill="#117aca"/><rect y="54" width="640" height="18" fill="#117aca"/>
-<text x="32" y="45" font-family="Helvetica,Arial" font-size="24" font-weight="700" fill="#fff">Wire Transfer Confirmation</text>
+<text x="32" y="45" font-family="Helvetica,Arial" font-size="24" font-weight="700" fill="#fff">ACH Transfer Confirmation</text>
 <circle cx="586" cy="36" r="18" fill="#ffffff" opacity=".2"/><path d="M577 36l6 6 12-12" stroke="#fff" stroke-width="4" fill="none" stroke-linecap="round"/>
 <g font-family="Helvetica,Arial" font-size="16" fill="#475569">
 <text x="32" y="122">Status</text><text x="608" y="122" text-anchor="end" fill="#059669" font-weight="700">Completed</text>
@@ -148,7 +148,7 @@ export function buildDemoInvoices(
   });
   const half = 2000;
   inv2.payments = [
-    { id: 'pay_d2a', receivedAt: at(-58, '11:02'), amount: half, comments: 'First installment by wire, per AP schedule.', confirmedBy: 'Danil B.', confirmedAt: iso(-58, '11:30'), method: 'Wire transfer', memo: `${inv2.number} part 1` },
+    { id: 'pay_d2a', receivedAt: at(-58, '11:02'), amount: half, comments: 'First installment by ACH, per AP schedule.', confirmedBy: 'Danil B.', confirmedAt: iso(-58, '11:30'), method: 'ACH', memo: `${inv2.number} part 1` },
     { id: 'pay_d2b', receivedAt: at(-55, '16:45'), amount: inv2.total - half, comments: 'Balance received — invoice closed.', confirmedBy: 'Danil B.', confirmedAt: iso(-55, '17:05'), method: 'ACH', memo: `${inv2.number} part 2` },
   ];
   inv2.audit.push(
@@ -200,7 +200,7 @@ export function buildDemoInvoices(
     ]),
   });
   inv4.payments = [
-    { id: 'pay_d4', receivedAt: at(-15, '13:20'), amount: 300, comments: 'Partial payment by card over the phone; customer to send remainder.', confirmedBy: 'Danil B.', confirmedAt: iso(-15, '13:31'), method: 'Credit card' },
+    { id: 'pay_d4', receivedAt: at(-15, '13:20'), amount: 300, comments: 'Partial ACH payment; customer to send the remainder.', confirmedBy: 'Danil B.', confirmedAt: iso(-15, '13:31'), method: 'ACH' },
   ];
   inv4.audit = [
     { at: iso(-42, '09:00'), by: 'Danil B.', side: 'heyvacay', action: 'Invoice created', detail: '5 line items' },
@@ -254,18 +254,18 @@ export function buildDemoInvoices(
       reportedBy: 'Nadia Khan',
       reportedByEmail: 'nadia@northwind.co',
       reportedAt: iso(-1, '16:48'),
-      method: 'Wire transfer',
+      method: 'ACH',
       memo: `${inv6.number} PO-4821`,
       amount: inv6.total,
       sentDate: addDaysISO(T, -7),
       note: 'Sent from our operating account last week — confirmation attached.',
-      proof: { id: proofId, name: 'chase-wire-confirmation.svg', type: 'image/svg+xml', size: proofUrl.length },
+      proof: { id: proofId, name: 'chase-ach-confirmation.svg', type: 'image/svg+xml', size: proofUrl.length },
       status: 'pending',
     },
   ];
   inv6.audit = [
     { at: iso(-20, '09:00'), by: 'Danil B.', side: 'heyvacay', action: 'Invoice created', detail: '2 line items' },
-    { at: iso(-1, '16:48'), by: 'Nadia Khan', side: 'customer', action: 'Payment reported', detail: `Wire transfer · memo “${inv6.number} PO-4821” · proof attached` },
+    { at: iso(-1, '16:48'), by: 'Nadia Khan', side: 'customer', action: 'Payment reported', detail: `ACH · memo “${inv6.number} PO-4821” · proof attached` },
   ];
 
   /* 7 — current month, open (not yet due) */

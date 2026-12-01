@@ -240,7 +240,7 @@ export default function InvoicesPage() {
         </h2>
         <div className="grid gap-5 text-sm sm:grid-cols-3">
           <div>
-            <p className="text-xs font-semibold uppercase tracking-wide text-slate-400">Bank transfer (ACH / wire)</p>
+            <p className="text-xs font-semibold uppercase tracking-wide text-slate-400">ACH (direct deposit) — the only method we accept</p>
             <dl className="mt-1.5 space-y-0.5 text-slate-600">
               <Row k="Beneficiary" v={REMIT.entity} />
               <Row k="Bank" v={REMIT.bankName} />
