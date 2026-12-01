@@ -1,6 +1,7 @@
 'use client';
 
 import type { ReactNode } from 'react';
+import { cn } from './ui';
 
 /**
  * Self-contained brand marks for each integration partner. Inline SVG (no
@@ -58,184 +59,58 @@ function GoogleMark() {
   );
 }
 
-/** Slack's four-colour octothorpe (simplified). */
-function SlackMark() {
-  return (
-    <span className="grid h-full w-full place-items-center rounded-xl bg-white" style={{ boxShadow: 'inset 0 0 0 1px rgba(0,0,0,0.08)' }}>
-      <svg viewBox="0 0 48 48" className="h-1/2 w-1/2" aria-hidden="true">
-        <g>
-          <path fill="#36C5F0" d="M18 6a4 4 0 100 8h4V10a4 4 0 00-4-4z" />
-          <path fill="#2EB67D" d="M42 18a4 4 0 10-8 0v4h4a4 4 0 004-4z" />
-          <path fill="#ECB22E" d="M30 42a4 4 0 108 0v-4h-4a4 4 0 00-4 4z" />
-          <path fill="#E01E5A" d="M6 30a4 4 0 108 0v-4h-4a4 4 0 00-4 4z" />
-          <path fill="#36C5F0" d="M14 24a4 4 0 014-4h4v8h-4a4 4 0 01-4-4z" opacity="0.0" />
-          <rect x="20" y="14" width="8" height="4" rx="2" fill="#2EB67D" />
-          <rect x="30" y="20" width="4" height="8" rx="2" fill="#ECB22E" />
-          <rect x="20" y="30" width="8" height="4" rx="2" fill="#E01E5A" />
-          <rect x="14" y="20" width="4" height="8" rx="2" fill="#36C5F0" />
-          <rect x="20" y="20" width="8" height="8" rx="2" fill="#4A154B" />
-        </g>
-      </svg>
-    </span>
-  );
-}
-
 type Brand = { render: () => ReactNode };
 
-/** A brand-supplied favicon file from /public/assets/integrations, on a white tile. */
-function FileMark({ src, pad = '8%' }: { src: string; pad?: string }) {
+/**
+ * A brand-supplied favicon from /public/assets/integrations (the partners'
+ * own artwork). `fill` icons are full-bleed squares and fill the tile; the
+ * rest sit on a white tile with breathing room.
+ */
+function FileMark({ src, fit = 'mark', bg }: { src: string; fit?: 'fill' | 'round' | 'mark'; bg?: string }) {
+  const pad = fit === 'fill' ? 0 : fit === 'round' ? '4%' : '14%';
   return (
     <span
-      className="grid h-full w-full place-items-center overflow-hidden rounded-xl bg-white"
-      style={{ boxShadow: 'inset 0 0 0 1px rgba(0,0,0,0.08)', padding: pad }}
+      className={cn(
+        'grid h-full w-full place-items-center overflow-hidden rounded-xl',
+        fit === 'fill' ? 'bg-slate-900' : 'bg-white'
+      )}
+      style={{ boxShadow: 'inset 0 0 0 1px rgba(0,0,0,0.08)', padding: pad, background: bg }}
     >
       {/* eslint-disable-next-line @next/next/no-img-element */}
-      <img src={src} alt="" aria-hidden="true" className="h-full w-full object-contain" draggable={false} />
-    </span>
-  );
-}
-
-/** A full-bleed brand favicon drawn as inline SVG (fills the rounded tile). */
-function SvgTile({ viewBox, bg, children }: { viewBox: string; bg?: string; children: ReactNode }) {
-  return (
-    <span
-      className="block h-full w-full overflow-hidden rounded-xl"
-      style={{ background: bg, boxShadow: 'inset 0 0 0 1px rgba(0,0,0,0.06)' }}
-    >
-      <svg viewBox={viewBox} className="h-full w-full" aria-hidden="true">
-        {children}
-      </svg>
-    </span>
-  );
-}
-
-/** BambooHR: white "b" with two leaves on a green disc. */
-function BambooMark() {
-  return (
-    <SvgTile viewBox="0 0 800 800" bg="#fff">
-      <circle cx="400" cy="400" r="400" fill="#73BE1F" />
-      <rect x="366" y="235" width="34" height="232" fill="#fff" />
-      <circle cx="485" cy="462" r="101" fill="none" stroke="#fff" strokeWidth="34" />
-      <path fill="#fff" d="M170 268c62 6 118 40 175 120-52-3-82-14-104-44-22-32-40-56-71-76z" />
-      <path fill="#fff" d="M253 237c48 34 78 86 92 148-24-22-44-50-55-86-9-30-20-46-37-62z" />
-    </SvgTile>
-  );
-}
-
-/** Brex: interlocking white bracket on black with a green/orange glow. */
-function BrexMark() {
-  return (
-    <SvgTile viewBox="0 0 512 512">
-      <defs>
-        <radialGradient id="brex-g" cx="0" cy="0" r="0.75">
-          <stop offset="0" stopColor="#5E9070" />
-          <stop offset="1" stopColor="#000" stopOpacity="0" />
-        </radialGradient>
-        <radialGradient id="brex-o" cx="1" cy="1" r="0.7">
-          <stop offset="0" stopColor="#9A4418" />
-          <stop offset="1" stopColor="#000" stopOpacity="0" />
-        </radialGradient>
-      </defs>
-      <rect width="512" height="512" fill="#000" />
-      <rect width="512" height="512" fill="url(#brex-g)" />
-      <rect width="512" height="512" fill="url(#brex-o)" />
-      <path
-        fill="#fff"
-        fillRule="evenodd"
-        d="M92 165h192c24 0 22-45 52-45h89v215H230c-26 0-24 45-52 45H92zM152 222v101h68c26 0 22-45 50-45h95V176h-73c-26 0-22 46-52 46z"
+      <img
+        src={src}
+        alt=""
+        aria-hidden="true"
+        draggable={false}
+        className={cn('h-full w-full', fit === 'fill' ? 'object-cover' : 'object-contain')}
       />
-    </SvgTile>
+    </span>
   );
 }
 
-/** Expensify: dark "E" inside broken rings on a green disc. */
-function ExpensifyMark() {
-  const arc = (a0: number, a1: number) => {
-    const r = 152;
-    const p = (a: number) => [223.5 + r * Math.cos((a * Math.PI) / 180), 223.5 - r * Math.sin((a * Math.PI) / 180)];
-    const [x0, y0] = p(a0);
-    const [x1, y1] = p(a1);
-    const large = Math.abs(a1 - a0) > 180 ? 1 : 0;
-    return `M${x0.toFixed(1)} ${y0.toFixed(1)}A${r} ${r} 0 ${large} 0 ${x1.toFixed(1)} ${y1.toFixed(1)}`;
-  };
-  return (
-    <SvgTile viewBox="0 0 447 447">
-      <circle cx="223.5" cy="223.5" r="223.5" fill="#03D47C" />
-      <g fill="none" stroke="#002E22" strokeWidth="20" strokeLinecap="round">
-        <path d={arc(66, 222)} />
-        <path d={arc(38, -22)} />
-        <path d={arc(-58, -122)} />
-      </g>
-      <g fill="#002E22">
-        <rect x="160" y="135" width="44" height="161" />
-        <rect x="160" y="135" width="124" height="36" />
-        <rect x="160" y="198" width="112" height="34" />
-        <rect x="160" y="260" width="124" height="36" />
-      </g>
-    </SvgTile>
-  );
-}
-
-/** Gusto: coral "g" on white. */
-function GustoMark() {
-  return (
-    <SvgTile viewBox="0 0 180 180" bg="#fff">
-      <g fill="none" stroke="#F45D48" strokeWidth="25">
-        <circle cx="86" cy="78" r="42" />
-        <path d="M128.5 30v88c0 30-22 50-48 50-18 0-32-8-41-20" />
-      </g>
-    </SvgTile>
-  );
-}
-
-/** Lyft: white wordmark on the magenta gradient. */
-function LyftMark() {
-  return (
-    <SvgTile viewBox="0 0 400 400">
-      <defs>
-        <linearGradient id="lyft-bg" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0" stopColor="#FF00BF" />
-          <stop offset="1" stopColor="#C600A6" />
-        </linearGradient>
-      </defs>
-      <rect width="400" height="400" fill="url(#lyft-bg)" />
-      <text
-        x="200"
-        y="262"
-        textAnchor="middle"
-        fontSize="212"
-        fontWeight="900"
-        letterSpacing="-12"
-        fontFamily="'Arial Rounded MT Bold', 'Helvetica Neue', Arial, sans-serif"
-        fill="#fff"
-      >
-        lyft
-      </text>
-    </SvgTile>
-  );
-}
+const asset = (id: string, ext = 'png') => `/assets/integrations/${id}.${ext}`;
 
 const BRANDS: Record<string, Brand> = {
   // Accounting
-  quickbooks: { render: () => <Tile bg="#2CA01C">qb</Tile> },
-  xero: { render: () => <FileMark src="/assets/integrations/xero.svg" pad="4%" /> },
-  netsuite: { render: () => <FileMark src="/assets/integrations/netsuite.svg" pad="10%" /> },
+  quickbooks: { render: () => <FileMark src={asset('quickbooks')} fit="round" /> },
+  xero: { render: () => <FileMark src={asset('xero', 'svg')} fit="round" /> },
+  netsuite: { render: () => <FileMark src={asset('netsuite', 'svg')} fit="mark" /> },
   // HR / HRIS
-  workday: { render: () => <Tile bg="#0875E1">W</Tile> },
-  ukg: { render: () => <Tile bg="#00635B">UKG</Tile> },
-  bamboohr: { render: () => <BambooMark /> },
-  rippling: { render: () => <Tile bg="#11181C" fg="#F7C948">R</Tile> },
-  gusto: { render: () => <GustoMark /> },
+  workday: { render: () => <FileMark src={asset('workday')} fit="fill" /> },
+  ukg: { render: () => <FileMark src={asset('ukg')} fit="fill" /> },
+  bamboohr: { render: () => <FileMark src={asset('bamboohr')} fit="round" /> },
+  rippling: { render: () => <FileMark src={asset('rippling')} fit="fill" bg="#F8B61B" /> },
+  gusto: { render: () => <FileMark src={asset('gusto')} fit="mark" /> },
   // Expense & cards
-  expensify: { render: () => <ExpensifyMark /> },
-  ramp: { render: () => <Tile bg="#11181C" fg="#E4F222">R</Tile> },
-  brex: { render: () => <BrexMark /> },
+  expensify: { render: () => <FileMark src={asset('expensify')} fit="round" /> },
+  ramp: { render: () => <FileMark src={asset('ramp')} fit="fill" /> },
+  brex: { render: () => <FileMark src={asset('brex')} fit="fill" /> },
   // Identity
-  okta: { render: () => <Tile bg="#007DC1">O</Tile> },
+  okta: { render: () => <FileMark src={asset('okta')} fit="mark" /> },
   google: { render: () => <GoogleMark /> },
   // Comms
-  slack: { render: () => <SlackMark /> },
-  teams: { render: () => <Tile bg="#5059C9">T</Tile> },
+  slack: { render: () => <FileMark src={asset('slack')} fit="mark" /> },
+  teams: { render: () => <FileMark src={asset('teams')} fit="mark" /> },
   // Infra partners (not cards today, but used where referenced)
   opentable: { render: () => <Tile bg="#DA3743">OT</Tile> },
   openweather: { render: () => <Tile bg="#EB6E4B">OW</Tile> },
@@ -247,8 +122,8 @@ const BRANDS: Record<string, Brand> = {
   aerodatabox: { render: () => <Tile bg="#1E40AF">FS</Tile> },
   flight_status: { render: () => <Tile bg="#1E40AF">FS</Tile> },
   // Ground transport
-  uber: { render: () => <Tile bg="#000000">U</Tile> },
-  lyft: { render: () => <LyftMark /> },
+  uber: { render: () => <FileMark src={asset('uber')} fit="fill" bg="#000" /> },
+  lyft: { render: () => <FileMark src={asset('lyft')} fit="fill" /> },
 };
 
 export function IntegrationLogo({

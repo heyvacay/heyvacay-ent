@@ -1,5 +1,6 @@
 'use client';
 
+import { IntegrationLogo } from '@/components/app/IntegrationLogo';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useStore } from '@/lib/store';
@@ -24,7 +25,6 @@ import {
 import {
   ArrowUpDown,
   Car,
-  CarTaxiFront,
   Check,
   Clock,
   CreditCard,
@@ -439,7 +439,6 @@ export default function RidesPage() {
                   {visible.map(({ o, key, action, reason }) => {
                     const blocked = action === 'block';
                     const isSel = key === effectiveSelected;
-                    const Icon = o.provider === 'uber' ? Car : CarTaxiFront;
                     const arrive = arrival(o);
                     return (
                       <li key={key}>
@@ -458,13 +457,8 @@ export default function RidesPage() {
                                 : 'border-slate-200 hover:border-slate-300 hover:bg-slate-50'
                           )}
                         >
-                          <span
-                            className={cn(
-                              'grid h-12 w-12 shrink-0 place-items-center rounded-xl text-white shadow-sm',
-                              o.provider === 'uber' ? 'bg-black ring-1 ring-white/10' : 'bg-[#FF00BF]'
-                            )}
-                          >
-                            <Icon className="h-6 w-6" />
+                          <span className="block h-12 w-12 shrink-0 shadow-sm">
+                            <IntegrationLogo id={o.provider} name={RIDE_PROVIDER_LABEL[o.provider]} className="h-12 w-12" />
                           </span>
                           <span className="min-w-0 flex-1">
                             <span className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
