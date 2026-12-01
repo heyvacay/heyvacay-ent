@@ -401,9 +401,38 @@ export function autoPolicyChangeEmail(d: {
   };
 }
 
+/** A traveler booked a ride outside the company's ride policy (it was not held for approval). */
+export function ridePolicyNoticeEmail(d: {
+  name?: string;
+  company?: string;
+  traveler?: string;
+  ride?: string;
+  route?: string;
+  fare?: string;
+  reason?: string;
+}): { subject: string; html: string; text: string } {
+  const body = `
+    <p style="font-size:15px;color:#334155">Hi ${esc(d.name || 'there')}, ${esc(d.traveler || 'someone on your team')} just booked a ride that's outside ${esc(d.company || 'your company')}'s ride policy.</p>
+    <div style="margin:12px 0;padding:12px 14px;border-radius:12px;background:#fffbeb;color:#b45309;font-size:14px;font-weight:600">${esc(d.reason || 'Outside ride policy')}</div>
+    ${kv([
+      ['Traveler', esc(d.traveler)],
+      ['Ride', esc(d.ride)],
+      ['Route', esc(d.route)],
+      ['Estimated fare', esc(d.fare)],
+    ])}
+    <p style="font-size:13px;color:#64748b">Rides are never held for approval — nobody should wait at the curb — so this one was dispatched right away. This is a heads-up so you can follow up if it wasn't warranted, or adjust your ride policy.</p>
+    ${ctaButton(`${APP_URL}/app/bookings`, 'View the ride')}`;
+  return {
+    subject: `Out-of-policy ride: ${String(d.traveler ?? 'a traveler')} · ${String(d.ride ?? '')}`,
+    html: wrap('Ride outside policy', body),
+    text: `${d.traveler ?? 'A traveler'} booked ${d.ride ?? 'a ride'} (${d.route ?? ''}, ${d.fare ?? ''}) outside your ride policy: ${d.reason ?? ''}. View: ${APP_URL}/app/bookings`,
+  };
+}
+
 export const TEMPLATES = {
   budgetAlert: budgetAlertEmail,
   autoPolicyChange: autoPolicyChangeEmail,
+  ridePolicyNotice: ridePolicyNoticeEmail,
   confirmation: confirmationEmail,
   approvalPending: approvalPendingEmail,
   approvalDecided: approvalDecidedEmail,

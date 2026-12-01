@@ -178,8 +178,20 @@ export const RIDE_TIER_SUB: Record<RideTier, string> = {
   luxury: 'Uber Black / Black SUV, Lyft Lux / Lux SUV — premium vehicles',
 };
 
-/** The action applied to a ride class by policy. */
-export type RidePolicyAction = 'allow' | 'approve' | 'block';
+/**
+ * The action applied to a ride class by policy. Rides never wait for a manager
+ * (nobody wants to stand on the curb for an approval): out-of-policy rides book
+ * right away and the traveler's manager is notified instead.
+ *  - allow  — books freely
+ *  - notify — books right away; the manager is told it was outside policy
+ *  - block  — can't be booked
+ */
+export type RidePolicyAction = 'allow' | 'notify' | 'block';
+
+/** Older saved policies used 'approve'; it now means 'notify'. */
+export function normalizeRideAction(a: string | undefined): RidePolicyAction {
+  return a === 'block' ? 'block' : a === 'notify' || a === 'approve' ? 'notify' : 'allow';
+}
 
 export interface RideClass {
   /** Provider product key (Uber product_id family / Lyft ride_type). For Uber the
@@ -224,16 +236,16 @@ export function findRideClass(provider: RideProvider, key: string): RideClass | 
 export interface RidePolicy {
   /** Action per tier. Missing tier = 'allow'. */
   tierActions?: Partial<Record<RideTier, RidePolicyAction>>;
-  /** Hard cap per ride (USD). A ride estimated above this needs approval. */
+  /** Per-ride limit (USD). A ride estimated above it still books, and the manager is notified. */
   maxFare?: number;
   /** Which provider(s) are allowed. Empty/undefined = both. */
   providers?: RideProvider[];
 }
 
-/** Sensible default: everyday + group rides book freely, premium needs approval,
- *  luxury is blocked. Admins can relax or tighten any tier. */
+/** Sensible default: everyday + group rides book freely, premium books but the
+ *  manager is notified, luxury is blocked. Admins can relax or tighten any tier. */
 export const DEFAULT_RIDE_POLICY: RidePolicy = {
-  tierActions: { standard: 'allow', xl: 'allow', premium: 'approve', luxury: 'block' },
+  tierActions: { standard: 'allow', xl: 'allow', premium: 'notify', luxury: 'block' },
   maxFare: 150,
 };
 
@@ -248,10 +260,19 @@ export function evaluateRidePolicy(
   if (provider && p.providers && p.providers.length && !p.providers.includes(provider)) {
     return { action: 'block', reason: `${RIDE_PROVIDER_LABEL[provider]} is not enabled by your company.` };
   }
-  const tierAction = p.tierActions?.[tier] ?? 'allow';
+  const tierAction = normalizeRideAction(p.tierActions?.[tier]);
   if (tierAction === 'block') return { action: 'block', reason: `${RIDE_TIER_LABEL[tier]} rides are not allowed.` };
   if (p.maxFare != null && fareEstimate != null && fareEstimate > p.maxFare) {
-    return { action: 'approve', reason: `Over the $${p.maxFare} per-ride cap — needs approval.` };
+    return {
+      action: 'notify',
+      reason: `Over your company’s $${p.maxFare} per-ride limit — your manager will be notified.`,
+    };
+  }
+  if (tierAction === 'notify') {
+    return {
+      action: 'notify',
+      reason: `${RIDE_TIER_LABEL[tier]} rides are outside your company’s ride policy — your manager will be notified.`,
+    };
   }
   return { action: tierAction };
 }

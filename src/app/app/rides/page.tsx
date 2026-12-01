@@ -12,6 +12,7 @@ import { fetchRideOptions, bookRideApi, type RidePaymentInfo } from '@/lib/rides
 import { fetchRoute, placeLabel, reversePlace, type GeoPlace, type GeoRoute } from '@/lib/geo';
 import {
   evaluateRidePolicy,
+  normalizeRideAction,
   DEFAULT_RIDE_POLICY,
   RIDE_TIER_LABEL,
   RIDE_PROVIDER_LABEL,
@@ -41,6 +42,8 @@ type Done = {
   label: string;
   provider: RideProvider;
   pending: boolean;
+  /** Booked outside policy — the traveler's manager was notified. */
+  notified?: boolean;
   dispatched: boolean;
   deepLink?: string;
   fare: string;
@@ -213,7 +216,9 @@ export default function RidesPage() {
       let deepLink: string | undefined;
       let providerRef: string | undefined;
       let providerStatus: string | undefined;
-      if (action === 'allow') {
+      {
+        // Allowed and out-of-policy rides both dispatch right away — the
+        // manager is notified about out-of-policy ones, never asked to approve.
         const res = await bookRideApi({
           provider: o.provider,
           classKey: o.classKey,
@@ -244,7 +249,8 @@ export default function RidesPage() {
       setDone({
         label: o.label,
         provider: o.provider,
-        pending: action === 'approve',
+        pending: false,
+        notified: action === 'notify',
         dispatched: !!providerRef,
         deepLink,
         fare: fareText(o),
@@ -263,7 +269,7 @@ export default function RidesPage() {
     setTimeout(() => dropRef.current?.focus(), 50);
   };
 
-  const needsPhone = sel?.action === 'allow' && !phone.trim();
+  const needsPhone = !!sel && sel.action !== 'block' && !phone.trim();
   const pay = sel ? payment[sel.o.provider] : undefined;
 
   /* -------------------------------- render -------------------------------- */
@@ -489,11 +495,8 @@ export default function RidesPage() {
                             </span>
                             {action !== 'allow' && reason && (
                               <span className={cn('mt-1 block text-[11px] font-semibold', blocked ? 'text-red-600' : 'text-amber-600')}>
-                                {blocked ? reason : `Needs approval · ${reason}`}
+                                {blocked ? reason : `Outside policy · ${reason.replace(/\s*—\s*your manager will be notified\.?$/i, '')} · manager notified`}
                               </span>
-                            )}
-                            {action === 'approve' && !reason && (
-                              <span className="mt-1 block text-[11px] font-semibold text-amber-600">Needs manager approval</span>
                             )}
                           </span>
                           <span className="shrink-0 text-right">
@@ -548,27 +551,25 @@ export default function RidesPage() {
                 disabled={booking || needsPhone}
                 className={cn(
                   'flex h-12 w-full items-center justify-center gap-2 rounded-xl text-[15px] font-bold shadow-sm transition disabled:cursor-not-allowed disabled:opacity-50',
-                  sel.action === 'approve'
-                    ? 'bg-amber-500 text-white hover:bg-amber-600'
-                    : 'bg-[#0b1220] text-white hover:bg-black dark:bg-brand dark:text-navy-deep dark:hover:brightness-95'
+                  'bg-[#0b1220] text-white hover:bg-black dark:bg-brand dark:text-navy-deep dark:hover:brightness-95'
                 )}
               >
                 {booking ? (
                   <>
-                    <Loader2 className="h-4 w-4 animate-spin" /> {sel.action === 'approve' ? 'Sending…' : 'Requesting…'}
+                    <Loader2 className="h-4 w-4 animate-spin" /> Requesting…
                   </>
-                ) : sel.action === 'approve' ? (
-                  `Request approval · ${sel.o.label}`
                 ) : (
                   `Request ${sel.o.label} · ${fareText(sel.o)}`
                 )}
               </button>
+              {sel.action === 'notify' && !needsPhone && (
+                <p className="mt-2 flex items-start justify-center gap-1.5 text-center text-[11px] font-semibold leading-snug text-amber-700">
+                  <ShieldCheck className="mt-px h-3.5 w-3.5 shrink-0" />
+                  This ride is outside your company’s ride policy. It books right away — your manager will be notified.
+                </p>
+              )}
               <p className="mt-2 text-center text-[11px] leading-snug text-slate-400">
-                {needsPhone
-                  ? 'Add a mobile number so the driver can reach you.'
-                  : sel.action === 'approve'
-                    ? 'Your manager approves first; nothing is charged until the ride is dispatched.'
-                    : paymentNote(sel.o.provider, company, pay)}
+                {needsPhone ? 'Add a mobile number so the driver can reach you.' : paymentNote(sel.o.provider, company, pay)}
               </p>
             </div>
           )}
@@ -592,15 +593,15 @@ function paymentNote(provider: RideProvider, company: string, pay?: RidePaymentI
 }
 
 function PolicyChips({ policy }: { policy: typeof DEFAULT_RIDE_POLICY }) {
-  const tone = { allow: 'text-emerald-600', approve: 'text-amber-600', block: 'text-red-600' } as const;
-  const word = { allow: 'OK', approve: 'Approval', block: 'Off' } as const;
+  const tone = { allow: 'text-emerald-600', notify: 'text-amber-600', block: 'text-red-600' } as const;
+  const word = { allow: 'OK', notify: 'Manager notified', block: 'Off' } as const;
   return (
     <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-semibold">
       <span className="inline-flex items-center gap-1 text-slate-400">
         <ShieldCheck className="h-3.5 w-3.5" /> Your policy
       </span>
       {RIDE_TIERS.map((t) => {
-        const a = policy.tierActions?.[t] ?? 'allow';
+        const a = normalizeRideAction(policy.tierActions?.[t]);
         return (
           <span key={t} className="rounded-full bg-white px-2 py-0.5 text-slate-600 ring-1 ring-slate-200 dark:ring-white/10">
             {RIDE_TIER_LABEL[t]} <span className={tone[a]}>{word[a]}</span>
@@ -619,7 +620,7 @@ function PolicyChips({ policy }: { policy: typeof DEFAULT_RIDE_POLICY }) {
 function EmptyHints({ hasPickup }: { hasPickup: boolean }) {
   const items = [
     { Icon: Clock, t: hasPickup ? 'Now, where to?' : 'Start with your pickup', d: hasPickup ? 'Type an address, venue or airport code.' : 'Use your current location or type any street address.' },
-    { Icon: ShieldCheck, t: 'On policy, automatically', d: 'Each ride class is allowed, flagged for approval or blocked by your company’s rules.' },
+    { Icon: ShieldCheck, t: 'On policy, automatically', d: 'No waiting on approvals. Rides outside your company’s policy still book — your manager is just notified.' },
     { Icon: CreditCard, t: 'No card at checkout', d: 'Rides bill to your company’s Uber for Business (Uber Pay) or Lyft Business account.' },
   ];
   return (
@@ -672,6 +673,12 @@ function Confirmation({
           <p className="mt-0.5 text-sm text-slate-600">{body}</p>
         </div>
       </div>
+      {done.notified && (
+        <p className="mt-2 flex items-start gap-2 rounded-xl bg-amber-50 px-4 py-2.5 text-xs font-medium text-amber-800">
+          <ShieldCheck className="mt-px h-4 w-4 shrink-0" />
+          This ride was outside your company’s ride policy, so your manager has been notified.
+        </p>
+      )}
 
       <dl className="mt-3 rounded-2xl border border-slate-200 text-sm">
         <div className="flex justify-between gap-3 px-4 py-2.5">

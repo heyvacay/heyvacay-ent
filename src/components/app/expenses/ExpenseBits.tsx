@@ -92,6 +92,7 @@ export function PreApprovalStatusBadge({ p }: { p: ExpensePreApproval }) {
   if (p.status === 'approved') return <Badge color="green">Approved</Badge>;
   if (p.status === 'declined') return <Badge color="red">Declined</Badge>;
   if (p.status === 'cancelled') return <Badge color="slate">Cancelled</Badge>;
+  if (p.status === 'revoked') return <Badge color="red">Revoked</Badge>;
   return <Badge color="amber">Awaiting manager</Badge>;
 }
 

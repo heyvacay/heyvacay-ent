@@ -853,7 +853,7 @@ export interface AutoPolicyState {
 
 export interface AppNotification {
   id: string;
-  kind: 'budget_alert' | 'auto_policy' | 'recommendation';
+  kind: 'budget_alert' | 'auto_policy' | 'recommendation' | 'ride_policy';
   title: string;
   body: string;
   href?: string;
@@ -923,7 +923,7 @@ export interface ExpenseSettings {
   cityRules: ExpenseCityRule[];
 }
 
-export type PreApprovalStatus = 'pending' | 'approved' | 'declined' | 'cancelled';
+export type PreApprovalStatus = 'pending' | 'approved' | 'declined' | 'cancelled' | 'revoked';
 
 /** An employee asking their manager to OK an expense before they spend it. */
 export interface ExpensePreApproval {
@@ -947,6 +947,11 @@ export interface ExpensePreApproval {
   /** Set once an expense is matched (and auto-approved) against it. */
   usedByExpenseId?: string;
   usedAt?: string;
+  /** A manager took back an approval before it was used. */
+  revokedAt?: string;
+  revokedById?: string;
+  revokedByName?: string;
+  revokeReason?: string;
 }
 
 /** The editable fields of an expense being written (also the draft payload). */

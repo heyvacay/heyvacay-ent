@@ -17,6 +17,7 @@ import {
   RIDE_PROVIDER_LABEL,
   DEFAULT_RIDE_POLICY,
   type RidePolicy,
+  normalizeRideAction,
   type RidePolicyAction,
   type RideProvider,
 } from '@/lib/rideshare';
@@ -924,11 +925,11 @@ export default function PoliciesPage() {
         <SectionCard
           icon={<CarTaxi className="h-4 w-4 text-brand-dark" />}
           title="Rideshare (Uber & Lyft)"
-          sub="Which ride classes travelers can book, and when a ride needs approval."
+          sub="Which ride classes travelers can book. Rides are never held for approval — nobody wants to wait at the curb — so out-of-policy rides book right away and the traveler’s manager is notified."
         >
           <div className="space-y-2">
             {RIDE_TIERS.map((tier) => {
-              const action: RidePolicyAction = ridePolicy.tierActions?.[tier] ?? 'allow';
+              const action: RidePolicyAction = normalizeRideAction(ridePolicy.tierActions?.[tier]);
               return (
                 <div
                   key={tier}
@@ -947,10 +948,10 @@ export default function PoliciesPage() {
                         tierActions: { ...ridePolicy.tierActions, [tier]: e.target.value as RidePolicyAction },
                       })
                     }
-                    className="w-48"
+                    className="w-60"
                   >
                     <option value="allow">Book freely</option>
-                    <option value="approve">Needs approval</option>
+                    <option value="notify">Book + notify manager</option>
                     <option value="block">Blocked</option>
                   </Select>
                 </div>
@@ -967,7 +968,7 @@ export default function PoliciesPage() {
                 placeholder="none"
                 onValueChange={(n) => patchRidePolicy({ maxFare: n === undefined ? undefined : Math.max(0, n) })}
               />
-              <span>need approval</span>
+              <span>still book, and the manager is notified</span>
             </label>
           </div>
 

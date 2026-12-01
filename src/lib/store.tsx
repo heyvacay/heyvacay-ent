@@ -554,6 +554,8 @@ export interface StoreApi {
   ) => string;
   decidePreApproval: (id: string, approve: boolean, note?: string) => void;
   cancelPreApproval: (id: string) => void;
+  /** Manager takes back an approved pre-approval that hasn't been used yet (reason required). */
+  revokePreApproval: (id: string, reason: string) => boolean;
 
   /** Auto policies (budget guard): mode, recommendations, change log, rules. */
   autoPolicy: AutoPolicyState;
@@ -1489,7 +1491,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     (a) => {
       const travelerId = a.travelerId ?? state.activeUserId;
       const traveler = state.users.find((u) => u.id === travelerId);
-      const needsApproval = a.action === 'approve';
+      // Rides never wait for approval. Out-of-policy rides book right away
+      // and the traveler's manager is notified instead.
+      const outOfPolicy = a.action === 'notify';
       const price = a.fareLow ?? a.fareHigh ?? 0;
       const market = a.fareHigh ?? a.fareLow ?? 0;
       const booking: Booking = {
@@ -1506,7 +1510,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         price,
         savings: 0,
         pointsEarned: 0,
-        status: needsApproval ? 'pending_approval' : 'confirmed',
+        status: 'confirmed',
         createdAt: todayISO(),
         policyNotes: a.policyNote ? [a.policyNote] : [],
         destination: a.dropoffLabel,
@@ -1517,10 +1521,58 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         rideDeepLink: a.deepLink,
         rideStatus: a.providerStatus,
       };
-      setState((s) => ({ ...s, bookings: [booking, ...s.bookings] }));
+      // Who hears about an out-of-policy ride: the traveler's manager, else
+      // their department's admins, else the company's super admins.
+      const notifyTo = outOfPolicy
+        ? (() => {
+            const mgr = traveler?.managerId ? state.users.find((u) => u.id === traveler.managerId) : undefined;
+            if (mgr && mgr.status !== 'deactivated') return [mgr];
+            const dept = state.users.filter(
+              (u) =>
+                u.role === 'admin' && u.status !== 'deactivated' && u.department === booking.department && u.id !== travelerId
+            );
+            if (dept.length) return dept;
+            return state.users.filter((u) => u.role === 'admin' && u.superAdmin && u.status !== 'deactivated');
+          })()
+        : [];
+      const fare =
+        a.fareLow != null && a.fareHigh != null && a.fareHigh !== a.fareLow
+          ? `${money(a.fareLow)}–${money(a.fareHigh)}`
+          : money(a.fareLow ?? a.fareHigh ?? 0);
+      const who = traveler?.name ?? 'A traveler';
+      setState((s) => ({
+        ...s,
+        bookings: [booking, ...s.bookings],
+        notifications: outOfPolicy
+          ? [
+              {
+                id: uid('ntf'),
+                kind: 'ride_policy' as const,
+                title: `Out-of-policy ride: ${who}`,
+                body: `${booking.title} · ${a.pickupLabel} → ${a.dropoffLabel} · ${fare}. ${a.policyNote ?? ''}`.trim(),
+                href: '/app/bookings',
+                tone: 'amber' as const,
+                createdAt: new Date().toISOString(),
+              },
+              ...(s.notifications ?? []),
+            ].slice(0, 100)
+          : s.notifications,
+      }));
+      for (const m of notifyTo) {
+        if (!m.email) continue;
+        sendEmail('ridePolicyNotice', m.email, {
+          name: m.name.split(' ')[0],
+          company: state.company.name,
+          traveler: who,
+          ride: booking.title,
+          route: `${a.pickupLabel} → ${a.dropoffLabel}`,
+          fare,
+          reason: (a.policyNote ?? '').replace(/\s*—\s*your manager will be notified\.?$/i, ''),
+        });
+      }
       return booking;
     },
-    [state.activeUserId, state.users, activeUser.department]
+    [state.activeUserId, state.users, state.company.name, activeUser.department]
   );
 
   const setCompanyRidePolicy: StoreApi['setCompanyRidePolicy'] = useCallback(
@@ -2427,6 +2479,33 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     }));
   }, []);
 
+  const revokePreApproval: StoreApi['revokePreApproval'] = useCallback(
+    (id, reason) => {
+      const cur = (stateRef.current.expensePreApprovals ?? []).find((p) => p.id === id);
+      // Once an expense has been matched to it, the approval has been spent —
+      // review (or reject) that expense instead.
+      if (!cur || cur.status !== 'approved' || cur.usedByExpenseId || !reason.trim()) return false;
+      const now = new Date().toISOString();
+      setState((s) => ({
+        ...s,
+        expensePreApprovals: (s.expensePreApprovals ?? []).map((p) =>
+          p.id === id && p.status === 'approved' && !p.usedByExpenseId
+            ? {
+                ...p,
+                status: 'revoked' as const,
+                revokedAt: now,
+                revokedById: activeUser.id,
+                revokedByName: activeUser.name,
+                revokeReason: reason.trim(),
+              }
+            : p
+        ),
+      }));
+      return true;
+    },
+    [activeUser.id, activeUser.name]
+  );
+
   const setActiveUser = useCallback((id: string) => {
     setState((s) => ({ ...s, activeUserId: id }));
   }, []);
@@ -2583,6 +2662,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     requestPreApproval,
     decidePreApproval,
     cancelPreApproval,
+    revokePreApproval,
     autoPolicy: autoPolicyOf(state),
     setAutoPolicyMode,
     approveAutoRecommendation,

@@ -227,6 +227,14 @@ function PreApprovalSummary({ p, showPerson }: { p: ExpensePreApproval; showPers
           <span className="font-semibold">{p.decidedByName ?? 'Manager'}:</span> {p.managerNote}
         </p>
       )}
+      {p.status === 'revoked' && (
+        <p className="mt-1 text-xs font-medium text-red-600">
+          Revoked by {p.revokedByName ?? 'your manager'}
+          {p.revokedAt ? ` ${timeAgo(p.revokedAt)}` : ''}
+          {p.revokeReason ? ` — ${p.revokeReason.replace(/[.\s]+$/, '')}` : ''}. A new expense won’t be
+          auto-approved against it.
+        </p>
+      )}
     </div>
   );
 }
@@ -288,9 +296,83 @@ export function MyPreApprovals({ onUse }: { onUse: (p: ExpensePreApproval) => vo
 
 /* ---------------- manager: queue ---------------- */
 
-export function PreApprovalQueue({ title = 'Pre-approval requests', sub }: { title?: string; sub?: string }) {
+/** Approved pre-approvals not yet used, that the signed-in manager can revoke. */
+export function useRevocablePreApprovals(): ExpensePreApproval[] {
   const { state } = useStore();
+  const { isAdmin, canReview } = useExpenseScope();
+  return useMemo(
+    () =>
+      isAdmin
+        ? (state.expensePreApprovals ?? [])
+            .filter(
+              (p) =>
+                p.status === 'approved' &&
+                !p.usedByExpenseId &&
+                p.endDate >= todayISO() &&
+                state.users.some((u) => u.id === p.userId) &&
+                canReview(p.userId)
+            )
+            .sort((a, b) => ((a.decidedAt ?? '') < (b.decidedAt ?? '') ? 1 : -1))
+        : [],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [isAdmin, state.expensePreApprovals, state.users]
+  );
+}
+
+/** Revoke an approved, unused pre-approval — reason required, shown to the employee. */
+function RevokeControl({ p, onRevoked }: { p: ExpensePreApproval; onRevoked?: () => void }) {
+  const { revokePreApproval, userById } = useStore();
+  const [open, setOpen] = useState(false);
+  const [reason, setReason] = useState('');
+  const first = userById(p.userId)?.name.split(' ')[0] ?? 'they';
+  if (p.status !== 'approved' || p.usedByExpenseId) return null;
+  if (!open)
+    return (
+      <Button variant="outline" size="sm" onClick={() => setOpen(true)} className="text-red-600">
+        Revoke
+      </Button>
+    );
+  return (
+    <div className="mt-3 w-full rounded-xl border border-red-200 bg-red-50/60 p-3 text-left">
+      <p className="mb-1.5 text-sm font-medium text-slate-700">
+        Why are you revoking it? <span className="text-red-500">*</span>
+      </p>
+      <TextArea
+        value={reason}
+        onChange={setReason}
+        rows={2}
+        autoFocus
+        placeholder={`${first} will see this, e.g. “Dinner moved to next quarter — please re-request then.”`}
+      />
+      <p className="mt-1.5 text-xs text-slate-500">
+        A matching expense will no longer be auto-approved — it’ll come to you for review instead.
+      </p>
+      <div className="mt-2 flex justify-end gap-2">
+        <Button variant="ghost" size="sm" onClick={() => setOpen(false)}>
+          Keep it
+        </Button>
+        <Button
+          variant="danger"
+          size="sm"
+          disabled={!reason.trim()}
+          onClick={() => {
+            if (revokePreApproval(p.id, reason)) {
+              setOpen(false);
+              onRevoked?.();
+            }
+          }}
+        >
+          Revoke pre-approval
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+export function PreApprovalQueue({ title = 'Pre-approval requests', sub }: { title?: string; sub?: string }) {
+  const { state, userById } = useStore();
   const pending = usePendingPreApprovals();
+  const revocable = useRevocablePreApprovals();
   // Keep requests decided during this visit on screen with their outcome.
   const [recent, setRecent] = useState<string[]>([]);
   const shown = [
@@ -299,7 +381,9 @@ export function PreApprovalQueue({ title = 'Pre-approval requests', sub }: { tit
       (p) => recent.includes(p.id) && !pending.some((x) => x.id === p.id)
     ),
   ].sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1));
-  if (shown.length === 0) return null;
+  // Approved ones already shown above (just decided) don't repeat below.
+  const active = revocable.filter((p) => !shown.some((x) => x.id === p.id));
+  if (shown.length === 0 && active.length === 0) return null;
   return (
     <section>
       <div className="mb-3 flex items-end justify-between gap-3">
@@ -321,6 +405,40 @@ export function PreApprovalQueue({ title = 'Pre-approval requests', sub }: { tit
           <PreApprovalDecisionCard key={p.id} p={p} onDecided={() => setRecent((r) => [...r, p.id])} />
         ))}
       </div>
+
+      {active.length > 0 && (
+        <div className={cn(shown.length > 0 && 'mt-5')}>
+          <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-400">
+            Approved — not used yet ({active.length})
+          </p>
+          <Card className="divide-y divide-slate-100 p-0">
+            {active.map((p) => {
+              const u = userById(p.userId);
+              return (
+                <div key={p.id} className="flex flex-col gap-2 px-4 py-3 sm:flex-row sm:flex-wrap sm:items-center">
+                  <div className="flex min-w-0 flex-1 items-center gap-3">
+                    <Avatar name={u?.name ?? '?'} size="sm" />
+                    <div className="min-w-0">
+                      <p className="truncate text-sm font-semibold text-slate-800">
+                        {p.description}{' '}
+                        <span className="font-mono text-[11px] font-semibold text-slate-400">#{preApprovalRef(p)}</span>
+                      </p>
+                      <p className="truncate text-xs text-slate-400">
+                        {u?.name ?? 'Employee'} · {p.category} · {dateRange(p.startDate, p.endDate)} · approved
+                        {p.decidedByName ? ` by ${p.decidedByName}` : ''}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-3 sm:justify-end">
+                    <span className="font-display font-bold tabular-nums text-slate-900">{money2(p.estimate)}</span>
+                    <RevokeControl p={p} />
+                  </div>
+                </div>
+              );
+            })}
+          </Card>
+        </div>
+      )}
     </section>
   );
 }
@@ -367,15 +485,23 @@ function PreApprovalDecisionCard({ p, onDecided }: { p: ExpensePreApproval; onDe
         <p
           className={cn(
             'mt-4 flex items-center gap-1.5 text-sm font-semibold',
-            done === 'approved' ? 'text-emerald-600' : 'text-slate-500'
+            done === 'approved' && p.status !== 'revoked' ? 'text-emerald-600' : 'text-slate-500'
           )}
         >
           <Check className="h-4 w-4" />{' '}
           {done === 'approved'
-            ? `Approved — ${u?.name.split(' ')[0] ?? 'they'}’ll be auto-approved when the expense comes in.`
+            ? p.status === 'revoked'
+              ? 'Approved, then revoked — they’ll see your reason.'
+              : `Approved — ${u?.name.split(' ')[0] ?? 'they'}’ll be auto-approved when the expense comes in.`
             : 'Declined — they’ll see your note.'}
         </p>
-      ) : mode === 'decline' ? (
+      ) : null}
+      {done === 'approved' && p.status === 'approved' && !p.usedByExpenseId && (
+        <div className="mt-2 flex flex-wrap justify-end">
+          <RevokeControl p={p} />
+        </div>
+      )}
+      {done ? null : mode === 'decline' ? (
         <div className="mt-4 rounded-xl bg-slate-50 p-3">
           <p className="mb-1.5 text-sm font-medium text-slate-700">
             Reason for declining <span className="text-red-500">*</span>
