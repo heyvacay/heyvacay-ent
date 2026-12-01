@@ -62,7 +62,8 @@ import {
   type RidePolicyAction,
 } from './rideshare';
 import { sendEmail } from './email';
-import { computeDunning, invoicePeriodPaid, type DunningState } from './dunning';
+import { type DunningState } from './dunning';
+import { useInvoiceDunning } from './invoiceSync';
 import { fetchWorkspace, pushWorkspace } from './workspaceSync';
 import {
   approveRecommendation,
@@ -860,13 +861,12 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   );
 
   // Collections state for invoiced (Net 30) companies. Only meaningful once
-  // hydrated (reads per-viewer "paid" flags from localStorage); 'ok' before.
+  // hydrated; 'ok' before.
   const net30Active =
     state.billing?.mode === 'net30' && state.billing?.netKyc?.status === 'approved';
-  const dunning = useMemo<DunningState>(() => {
-    if (!hydrated || !net30Active) return { level: 'ok', weeksLate: 0, balance: 0 };
-    return computeDunning(state.bookings, invoicePeriodPaid);
-  }, [hydrated, net30Active, state.bookings]);
+  // Derived from the SHARED invoices (Enterprise + Nova see the same records),
+  // so a payment confirmed in Nova lifts a booking hold here within seconds.
+  const dunning: DunningState = useInvoiceDunning(state.company.id, hydrated && net30Active);
 
   const pointsBalance = useCallback(
     (userId: string) =>

@@ -6,6 +6,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useCrm } from '@/lib/crmStore';
 import { CompanyDiningTab } from '@/components/sales/CompanyDiningTab';
+import { CompanyInvoicesTab } from '@/components/sales/CompanyInvoicesTab';
 import {
   Badge,
   Button,
@@ -63,13 +64,14 @@ import {
   type AccessLogEntry,
 } from '@/lib/workspaceSync';
 
-type Tab = 'overview' | 'deals' | 'contracts' | 'commission' | 'dining' | 'tasks' | 'notes';
+type Tab = 'overview' | 'deals' | 'contracts' | 'commission' | 'dining' | 'invoices' | 'tasks' | 'notes';
 const TABS: { key: Tab; label: string }[] = [
   { key: 'overview', label: 'Overview' },
   { key: 'deals', label: 'Deals' },
   { key: 'contracts', label: 'Contracts' },
   { key: 'commission', label: 'Commission' },
   { key: 'dining', label: 'OpenTable' },
+  { key: 'invoices', label: 'Invoices' },
   { key: 'tasks', label: 'Tasks' },
   { key: 'notes', label: 'Notes' },
 ];
@@ -629,6 +631,7 @@ export default function CompanyDetail({ id }: { id: string }) {
             />
           )}
           {tab === 'dining' && <CompanyDiningTab companyId={c.id} companyName={c.name} />}
+          {tab === 'invoices' && <CompanyInvoicesTab companyId={c.id} companyName={c.name} />}
           {tab === 'tasks' && <TasksTab company={c} addTask={addTask} toggleTask={toggleTask} />}
           {tab === 'notes' && <NotesTab company={c} addNote={addNote} />}
         </div>

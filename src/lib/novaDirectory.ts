@@ -15,9 +15,8 @@
 import { useEffect, useState } from 'react';
 import { companyAccountNumber, userNumber } from '@/components/app/AppShell';
 import { fetchWorkspace } from '@/lib/workspaceSync';
-import { crmInvoicePaid, readAccountState } from '@/lib/crmInvoicing';
-import { buildInvoices } from '@/lib/invoicing';
-import { listManualInvoices } from '@/lib/manualInvoices';
+import { readAccountState } from '@/lib/crmInvoicing';
+import { viewInvoice, type SharedInvoice } from '@/lib/sharedInvoices';
 import { DEAL_STAGE_LABEL, STATUS_LABEL, type SalesCompany } from '@/lib/crm';
 import type { AppState, User } from '@/lib/types';
 
@@ -197,7 +196,8 @@ const textHit = (pq: ParsedQuery, ...fields: (string | undefined | null)[]) =>
 export function searchNova(
   q: string,
   companies: SalesCompany[],
-  workspaces: Record<string, NovaWorkspace | null>
+  workspaces: Record<string, NovaWorkspace | null>,
+  invoices: Record<string, SharedInvoice[]> = {}
 ): NovaHit[] {
   const pq = parseQuery(q);
   if (!pq.text) return [];
@@ -250,17 +250,26 @@ export function searchNova(
       }
     }
 
-    // Manual invoices (this browser's records) — "INV-0003".
+    // Shared invoices (booking-period and manual) — "INV-0003", "202611", or a PO.
     if (pq.alnum.length >= 3) {
-      for (const inv of listManualInvoices(c.id)) {
+      for (const inv of invoices[c.id] ?? []) {
+        if (inv.voided) continue;
         const n = inv.number.toUpperCase().replace(/[^A-Z0-9]/g, '');
         if (n.includes(pq.alnum) || (inv.poNumber && textHit(pq, inv.poNumber))) {
+          const v = viewInvoice(inv);
+          const status =
+            v.status === 'paid' ? 'Paid'
+            : v.overdue ? 'Overdue'
+            : v.status === 'reported' ? 'Payment reported'
+            : v.status === 'partial' ? 'Partially paid'
+            : v.status === 'draft' ? 'Accruing'
+            : 'Open';
           out.push({
-            id: `minv-${c.id}-${inv.id}`,
+            id: `inv-${c.id}-${inv.id}`,
             kind: 'invoice',
             companyId: c.id,
-            title: `${inv.number} · ${c.name}`,
-            subtitle: `Issued ${inv.issued} · $${inv.total.toLocaleString('en-US')} · ${inv.paid ? 'Paid' : 'Open'}`,
+            title: `Invoice ${inv.number} · ${c.name}`,
+            subtitle: `${inv.lines.length} line${inv.lines.length === 1 ? '' : 's'} · $${v.amountDue.toLocaleString('en-US')} · ${status}`,
             tag: inv.number,
             href: `/sales/invoicing?company=${encodeURIComponent(c.id)}`,
             score: n === pq.alnum ? 90 : 40,
@@ -295,28 +304,6 @@ export function searchNova(
         href: userHref(c.id, u.id),
         score,
       });
-    }
-
-    // Monthly invoices built from the workspace's bookings — number "202611".
-    if (pq.numeric && pq.digits.length >= 5) {
-      const invs = buildInvoices(st.bookings ?? [], {
-        userName: (id) => st.users.find((x) => x.id === id)?.name ?? 'Traveler',
-        isPaid: (period) => crmInvoicePaid(c.id, period),
-      });
-      for (const inv of invs) {
-        if (inv.number.includes(pq.digits)) {
-          out.push({
-            id: `inv-${c.id}-${inv.period}`,
-            kind: 'invoice',
-            companyId: c.id,
-            title: `Invoice ${inv.number} · ${c.name}`,
-            subtitle: `${inv.lines.length} booking${inv.lines.length === 1 ? '' : 's'} · $${inv.amountDue.toLocaleString('en-US')} · ${inv.reported ? 'Paid' : 'Open'}`,
-            tag: inv.number,
-            href: `/sales/invoicing?company=${encodeURIComponent(c.id)}`,
-            score: inv.number === pq.digits ? 90 : 30,
-          });
-        }
-      }
     }
   }
 

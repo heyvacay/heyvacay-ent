@@ -1,117 +1,95 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
-import { useStore } from '@/lib/store';
-import { Badge, Button, Card, PageHeader, cn } from '@/components/app/ui';
-import { Shield, Check } from '@/components/icons';
-import { money, shortDate, dateRange } from '@/lib/format';
-import type { Booking } from '@/lib/types';
+import { Button, Card, PageHeader, cn } from '@/components/app/ui';
+import { Check, Receipt, Shield } from '@/components/icons';
+import { money2, shortDate } from '@/lib/format';
+import { downloadInvoicePdf } from '@/lib/invoicePdf';
+import { REMIT, TAX_NOTE, invoiceCoverage, type InvoiceView } from '@/lib/sharedInvoices';
+import { useEnterpriseInvoices } from '@/components/invoices/useEnterpriseInvoices';
+import { StatusBadge, longDate } from '@/components/invoices/InvoiceUi';
+import { InvoiceDetailModal } from '@/components/invoices/InvoiceDetailModal';
+import { ReportPaymentModal } from '@/components/invoices/ReportPaymentModal';
 
-/** HeyVacay remit-to details shown on every invoice. */
-const REMIT = {
-  entity: 'HeyVacay, Inc.',
-  address: '806 Rough Hollow Drive, Lakeway, TX 78734',
-  phone: '888-260-2645',
-  bankName: 'JP Morgan Chase Bank',
-  routing: '111000614',
-  account: '720790578',
-  email: 'Support@heyvacay.co',
-};
-
-const TAX_RATE = 0.0825; // assumed sales/occupancy tax split out on each line
-const DUE_DAYS = 10;
-const LATE_PCT_PER_WEEK = 0.03;
-
-type Line = {
-  booking: Booking;
-  travelerName: string;
-  department: string;
-  title: string;
-  nights: number;
-  tax: number;
-  base: number;
-  total: number;
-};
-
-function nightsBetween(a: string, b: string): number {
-  const n = Math.round((new Date(b).getTime() - new Date(a).getTime()) / 86400000);
-  return n > 0 ? n : 1;
-}
-
-/** Group confirmed bookings into monthly (30-day) invoice periods by createdAt. */
-function periodKey(iso: string): string {
-  const d = new Date(iso);
-  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
-}
+type Filter = 'all' | 'due' | 'paid';
 
 export default function InvoicesPage() {
-  const { state, activeUser } = useStore();
-  const kyc = state.billing?.netKyc;
-  const net30 = state.billing?.mode === 'net30' && kyc?.status === 'approved';
+  const { companyId, views, ready, error, net30, canPay, viewingAs, user } = useEnterpriseInvoices();
+  const [filter, setFilter] = useState<Filter>('all');
+  const [detailId, setDetailId] = useState<string | null>(null);
+  const [payId, setPayId] = useState<string | null>(null);
+  const [deepLink, setDeepLink] = useState<{ pay?: string; invoice?: string } | null>(null);
 
-  const [detailed, setDetailed] = useState(true);
-  const [paidFlash, setPaidFlash] = useState('');
-
-  const userName = (id: string) =>
-    state.users.find((u) => u.id === id)?.name ?? 'Traveler';
-  const userTitle = (id: string) => state.users.find((u) => u.id === id)?.title ?? '—';
-
-  const invoices = useMemo(() => {
-    const confirmed = (state.bookings ?? []).filter((b) => b.status === 'confirmed');
-    const byPeriod = new Map<string, Booking[]>();
-    for (const b of confirmed) {
-      const k = periodKey(b.createdAt);
-      byPeriod.set(k, [...(byPeriod.get(k) ?? []), b]);
+  // Deep links from the overdue pop-up: /app/invoices?pay=<id> or ?invoice=<id>.
+  useEffect(() => {
+    try {
+      const q = new URLSearchParams(window.location.search);
+      const pay = q.get('pay') || undefined;
+      const invoice = q.get('invoice') || undefined;
+      if (pay || invoice) setDeepLink({ pay, invoice });
+    } catch {
+      /* ignore */
     }
-    return Array.from(byPeriod.entries())
-      .sort((a, b) => (a[0] < b[0] ? 1 : -1))
-      .map(([period, bookings]) => {
-        const lines: Line[] = bookings.map((b) => {
-          const base = Math.round(b.price / (1 + TAX_RATE));
-          return {
-            booking: b,
-            travelerName: b.guestName || userName(b.travelerId),
-            department: b.department || '—',
-            title: userTitle(b.travelerId),
-            nights: b.type === 'hotel' ? nightsBetween(b.startDate, b.endDate) : 0,
-            base,
-            tax: b.price - base,
-            total: b.price,
-          };
-        });
-        const subtotal = lines.reduce((s, l) => s + l.base, 0);
-        const tax = lines.reduce((s, l) => s + l.tax, 0);
-        const total = subtotal + tax;
-        const issued = `${period}-28`;
-        const due = new Date(new Date(issued).getTime() + DUE_DAYS * 86400000)
-          .toISOString()
-          .slice(0, 10);
-        const weeksLate = Math.max(
-          0,
-          Math.ceil((Date.now() - new Date(due).getTime()) / (7 * 86400000))
-        );
-        const lateFee = weeksLate > 0 ? Math.ceil(total * LATE_PCT_PER_WEEK * weeksLate) : 0;
-        const reported = readPaid(period);
-        return { period, issued, due, lines, subtotal, tax, total, weeksLate, lateFee, reported };
-      });
-  }, [state.bookings, state.users]);
+  }, []);
+  useEffect(() => {
+    if (!deepLink || !ready) return;
+    if (deepLink.pay && views.some((v) => v.inv.id === deepLink.pay)) {
+      const v = views.find((x) => x.inv.id === deepLink.pay)!;
+      if (canPay && v.status !== 'paid' && v.status !== 'reported') setPayId(deepLink.pay);
+      else setDetailId(deepLink.pay);
+    } else if (deepLink.invoice && views.some((v) => v.inv.id === deepLink.invoice)) {
+      setDetailId(deepLink.invoice);
+    }
+    setDeepLink(null);
+    try {
+      window.history.replaceState(null, '', '/app/invoices');
+    } catch {
+      /* ignore */
+    }
+  }, [deepLink, ready, views, canPay]);
 
-  const current = invoices[0];
+  const stats = useMemo(() => {
+    let outstanding = 0;
+    let overdue = 0;
+    let overdueCount = 0;
+    let reported = 0;
+    let reportedCount = 0;
+    let paid = 0;
+    for (const v of views) {
+      if (v.status === 'draft') continue;
+      paid += v.paid;
+      if (v.status === 'paid') continue;
+      if (v.status === 'reported') {
+        reported += v.pendingReport?.amount ?? v.balance;
+        reportedCount += 1;
+        continue;
+      }
+      outstanding += Math.max(0, v.balance);
+      if (v.overdue) {
+        overdue += Math.max(0, v.balance);
+        overdueCount += 1;
+      }
+    }
+    return { outstanding, overdue, overdueCount, reported, reportedCount, paid };
+  }, [views]);
 
-  const markPaid = (period: string) => {
-    writePaid(period);
-    setPaidFlash(period);
-    setTimeout(() => setPaidFlash(''), 100); // trigger re-render; value re-read below
-  };
+  const shown = views.filter((v) =>
+    filter === 'all' ? true : filter === 'paid' ? v.status === 'paid' : v.status !== 'paid'
+  );
+  const overdueList = views.filter((v) => v.overdue);
+  const rejected = views.filter((v) => v.rejectedReport && !v.pendingReport && v.status !== 'paid');
+  const detail = views.find((v) => v.inv.id === detailId) ?? null;
+  const paying = views.find((v) => v.inv.id === payId) ?? null;
 
-  if (!net30) {
+  if (!net30 && ready && views.length === 0) {
     return (
       <div className="mx-auto max-w-3xl">
         <PageHeader title="Invoice Center" subtitle="Invoiced (Net 30) billing." />
         <Card>
           <p className="text-sm text-slate-500">
-            Your Invoice Center opens once Net 30 is approved. Finish your KYC on the{' '}
+            Your Invoice Center opens once Net 30 is approved — or as soon as HeyVacay issues you an
+            invoice. Finish your KYC on the{' '}
             <Link href="/app/billing" className="font-medium text-brand-dark hover:underline">
               Billing &amp; payments
             </Link>{' '}
@@ -123,23 +101,147 @@ export default function InvoicesPage() {
   }
 
   return (
-    <div className="mx-auto max-w-4xl space-y-6">
+    <div className="mx-auto max-w-5xl space-y-6">
       <PageHeader
         title="Invoice Center"
-        subtitle="Pay invoices on Net 30 terms, or pay early. Every charge is itemized."
+        subtitle="Every invoice from HeyVacay, itemized by booking. Download a PDF, pay by bank transfer, and tell us when it's sent."
       />
 
-      {/* Remit-to / bank details */}
+      {overdueList.length > 0 && (
+        <div className="flex flex-col gap-3 rounded-2xl border border-red-200 bg-red-50 p-4 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex items-start gap-3">
+            <span className="mt-0.5 grid h-9 w-9 shrink-0 place-items-center rounded-full bg-red-600 text-sm font-bold text-white">
+              !
+            </span>
+            <div>
+              <p className="font-semibold text-red-700">
+                {overdueList.length} overdue invoice{overdueList.length === 1 ? '' : 's'} ·{' '}
+                {money2(stats.overdue)} past due
+              </p>
+              <p className="text-sm text-red-700/80 dark:text-red-300/90">
+                A 3% late fee applies for each week past due.
+                {net30 &&
+                  ' At 3 weeks, invoiced bookings switch to card-only; at 4 weeks new bookings pause until the balance clears.'}
+              </p>
+            </div>
+          </div>
+          {canPay && overdueList.length === 1 && (
+            <Button className="shrink-0" onClick={() => setPayId(overdueList[0].inv.id)}>
+              <Check className="h-4 w-4" /> I&apos;ve paid it
+            </Button>
+          )}
+        </div>
+      )}
+
+      {rejected.map((v) => (
+        <div key={v.inv.id} className="rounded-2xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">
+          <p className="font-semibold">
+            We couldn&apos;t match your payment for {v.inv.number}.
+          </p>
+          <p className="mt-0.5">
+            {v.rejectedReport?.reviewedBy}: “{v.rejectedReport?.reviewNote}”
+          </p>
+          {canPay && (
+            <button
+              onClick={() => setPayId(v.inv.id)}
+              className="mt-2 text-sm font-semibold text-red-700 underline underline-offset-2"
+            >
+              Report the payment again
+            </button>
+          )}
+        </div>
+      ))}
+
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <Stat label="Balance due" value={money2(stats.outstanding)} sub="Open invoices, incl. late fees" />
+        <Stat
+          label="Overdue"
+          value={money2(stats.overdue)}
+          sub={stats.overdueCount ? `${stats.overdueCount} invoice${stats.overdueCount === 1 ? '' : 's'} past due` : 'Nothing past due'}
+          danger={stats.overdue > 0}
+        />
+        <Stat
+          label="Awaiting confirmation"
+          value={money2(stats.reported)}
+          sub={stats.reportedCount ? `${stats.reportedCount} payment${stats.reportedCount === 1 ? '' : 's'} reported` : 'No pending reports'}
+          info={stats.reportedCount > 0}
+        />
+        <Stat label="Paid to date" value={money2(stats.paid)} sub="Confirmed by HeyVacay" />
+      </div>
+
+      <Card pad={false}>
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-5 py-4 sm:px-6">
+          <h2 className="flex items-center gap-2 font-display text-lg font-bold text-slate-900">
+            <Receipt className="h-5 w-5 text-brand-dark" /> Invoices
+          </h2>
+          <div className="flex rounded-lg border border-slate-200 p-0.5 text-xs font-semibold">
+            {(
+              [
+                ['all', 'All'],
+                ['due', 'Open'],
+                ['paid', 'Paid'],
+              ] as [Filter, string][]
+            ).map(([k, l]) => (
+              <button
+                key={k}
+                onClick={() => setFilter(k)}
+                className={cn(
+                  'rounded-md px-3 py-1.5 transition-colors',
+                  filter === k ? 'bg-brand text-navy-deep' : 'text-slate-500 hover:text-slate-700'
+                )}
+              >
+                {l}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {!ready && views.length === 0 ? (
+          <div className="space-y-2 p-6">
+            {[0, 1, 2].map((i) => (
+              <div key={i} className="h-16 animate-pulse rounded-xl bg-slate-100" />
+            ))}
+          </div>
+        ) : shown.length === 0 ? (
+          <p className="px-6 py-10 text-center text-sm text-slate-500">
+            {filter === 'paid' ? 'No paid invoices yet.' : 'Nothing due right now. 🎉'}
+          </p>
+        ) : (
+          <ul>
+            {shown.map((v) => (
+              <InvoiceRow
+                key={v.inv.id}
+                v={v}
+                canPay={canPay}
+                onOpen={() => setDetailId(v.inv.id)}
+                onPay={() => setPayId(v.inv.id)}
+              />
+            ))}
+          </ul>
+        )}
+        {error && (
+          <p className="border-t border-slate-100 px-6 py-2 text-xs text-amber-600">
+            Showing the last saved copy — reconnecting to HeyVacay…
+          </p>
+        )}
+      </Card>
+
+      {!canPay && (
+        <p className="text-center text-xs text-slate-400">
+          {viewingAs
+            ? 'Viewing as the account manager — payments are confirmed from Nova.'
+            : 'Only the account owner, super admins and Finance can report payments.'}
+        </p>
+      )}
+
       <Card>
-        <h2 className="mb-2 flex items-center gap-2 font-display text-lg font-bold text-slate-900 dark:text-white">
+        <h2 className="mb-3 flex items-center gap-2 font-display text-lg font-bold text-slate-900">
           <Shield className="h-5 w-5 text-brand-dark" /> How to pay
         </h2>
-        <div className="grid gap-4 text-sm sm:grid-cols-2">
+        <div className="grid gap-5 text-sm sm:grid-cols-3">
           <div>
-            <p className="text-xs font-semibold uppercase tracking-wide text-slate-400">
-              Bank transfer (ACH / wire)
-            </p>
-            <dl className="mt-1 space-y-0.5 text-slate-600 dark:text-slate-300">
+            <p className="text-xs font-semibold uppercase tracking-wide text-slate-400">Bank transfer (ACH / wire)</p>
+            <dl className="mt-1.5 space-y-0.5 text-slate-600">
               <Row k="Beneficiary" v={REMIT.entity} />
               <Row k="Bank" v={REMIT.bankName} />
               <Row k="Routing (ABA)" v={REMIT.routing} />
@@ -147,90 +249,185 @@ export default function InvoicesPage() {
             </dl>
           </div>
           <div>
+            <p className="text-xs font-semibold uppercase tracking-wide text-slate-400">Memo</p>
+            <p className="mt-1.5 text-slate-600">
+              Put the invoice number (e.g. <span className="font-mono font-semibold text-slate-800">{views[0]?.inv.number ?? 'HV-202611'}</span>)
+              in the memo, then click <span className="font-semibold">I&apos;ve paid</span> and attach your
+              confirmation so we can match it the same day.
+            </p>
+          </div>
+          <div>
             <p className="text-xs font-semibold uppercase tracking-wide text-slate-400">Remit to</p>
-            <p className="mt-1 text-slate-600 dark:text-slate-300">
+            <p className="mt-1.5 text-slate-600">
               {REMIT.entity}
               <br />
-              {REMIT.address}
+              {REMIT.addressLines[0]}, {REMIT.addressLines[1]}
               <br />
               {REMIT.phone} · {REMIT.email}
             </p>
           </div>
         </div>
+        <p className="mt-4 border-t border-slate-100 pt-3 text-xs text-slate-400">
+          {TAX_NOTE} — hotel prices include all taxes and fees, so each invoice total is the sum of its
+          bookings. HeyVacay adds no tax.
+        </p>
       </Card>
 
-      {!current ? (
-        <Card>
-          <p className="text-sm text-slate-500">
-            No invoiced bookings yet. Confirmed trips on Net 30 appear here, invoiced every 30 days.
-          </p>
-        </Card>
-      ) : (
-        <>
-          {/* Current invoice actions */}
-          <Card className="border-brand/30 bg-brand/5">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <p className="font-display text-lg font-bold text-slate-900 dark:text-white">
-                  Current invoice · {money(current.total + current.lateFee)}
-                </p>
-                <p className="text-xs text-slate-500">
-                  Issued {shortDate(current.issued)} · due {shortDate(current.due)}
-                  {current.weeksLate > 0 && (
-                    <span className="text-red-600">
-                      {' '}
-                      · {current.weeksLate} week{current.weeksLate === 1 ? '' : 's'} late ·{' '}
-                      {money(current.lateFee)} late fee
-                    </span>
-                  )}
-                </p>
-              </div>
-              <div className="flex items-center gap-2">
-                <div className="flex rounded-lg border border-slate-200 p-0.5 text-xs dark:border-white/10">
-                  <button
-                    onClick={() => setDetailed(false)}
-                    className={cn('rounded-md px-2 py-1', !detailed && 'bg-brand text-navy')}
-                  >
-                    Invoice
-                  </button>
-                  <button
-                    onClick={() => setDetailed(true)}
-                    className={cn('rounded-md px-2 py-1', detailed && 'bg-brand text-navy')}
-                  >
-                    Detailed
-                  </button>
-                </div>
-                <Button variant="outline" onClick={() => window.print()}>
-                  Generate &amp; pay
-                </Button>
-                {readPaid(current.period) || paidFlash === current.period ? (
-                  <Badge color="green">Payment reported</Badge>
-                ) : (
-                  <Button onClick={() => markPaid(current.period)}>
-                    <Check className="h-4 w-4" /> I sent a payment
-                  </Button>
-                )}
-              </div>
-            </div>
-          </Card>
-
-          {/* Dunning status */}
-          <DunningBanner weeksLate={current.weeksLate} />
-
-          {/* The printable invoice */}
-          {invoices.map((inv) => (
-            <InvoiceSheet
-              key={inv.period}
-              inv={inv}
-              detailed={detailed}
-              company={state.company.name}
-              billTo={kyc?.fields?.billingEmail || activeUser.email}
-              signer={kyc?.fields?.signerName}
-            />
-          ))}
-        </>
+      {detail && (
+        <InvoiceDetailModal
+          companyId={companyId}
+          view={detail}
+          audience="customer"
+          onClose={() => setDetailId(null)}
+          actions={
+            canPay && detail.status !== 'paid' && detail.status !== 'reported' && detail.status !== 'draft' ? (
+              <Button
+                onClick={() => {
+                  setDetailId(null);
+                  setPayId(detail.inv.id);
+                }}
+              >
+                <Check className="h-4 w-4" /> I&apos;ve paid
+              </Button>
+            ) : null
+          }
+        />
+      )}
+      {paying && (
+        <ReportPaymentModal companyId={companyId} view={paying} user={user} onClose={() => setPayId(null)} />
       )}
     </div>
+  );
+}
+
+function Stat({
+  label,
+  value,
+  sub,
+  danger,
+  info,
+}: {
+  label: string;
+  value: string;
+  sub: string;
+  danger?: boolean;
+  info?: boolean;
+}) {
+  return (
+    <Card
+      className={cn(
+        danger && 'border-red-200 bg-red-50 ring-1 ring-red-200',
+        info && 'ring-1 ring-cyan-200 dark:ring-cyan-500/30'
+      )}
+    >
+      <p className={cn('text-xs font-semibold uppercase tracking-wide', danger ? 'text-red-600' : 'text-slate-400')}>
+        {label}
+      </p>
+      <p
+        className={cn(
+          'mt-2 font-display text-2xl font-extrabold tabular-nums',
+          danger ? 'text-red-600' : info ? 'text-cyan-700 dark:text-cyan-300' : 'text-slate-900'
+        )}
+      >
+        {value}
+      </p>
+      <p className={cn('mt-1 text-sm', danger ? 'text-red-600' : 'text-slate-500')}>{sub}</p>
+    </Card>
+  );
+}
+
+function InvoiceRow({
+  v,
+  canPay,
+  onOpen,
+  onPay,
+}: {
+  v: InvoiceView;
+  canPay: boolean;
+  onOpen: () => void;
+  onPay: () => void;
+}) {
+  const inv = v.inv;
+  const payable = canPay && (v.status === 'open' || v.status === 'overdue' || v.status === 'partial');
+  return (
+    <li
+      className={cn(
+        'relative flex flex-col gap-3 border-b border-slate-100 px-5 py-4 transition-colors last:border-b-0 sm:flex-row sm:items-center sm:px-6',
+        v.overdue ? 'bg-red-50/70 hover:bg-red-50 dark:bg-red-500/10' : 'hover:bg-slate-50'
+      )}
+    >
+      {v.overdue && <span className="absolute inset-y-0 left-0 w-1 bg-red-500" />}
+      <button onClick={onOpen} className="min-w-0 flex-1 text-left">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className={cn('font-display font-bold', v.overdue ? 'text-red-700' : 'text-slate-900')}>
+            {inv.number}
+          </span>
+          <StatusBadge v={v} audience="customer" />
+        </div>
+        <p className="mt-0.5 text-xs text-slate-500">
+          {invoiceCoverage(inv)} · {inv.lines.length} item{inv.lines.length === 1 ? '' : 's'} · issued{' '}
+          {shortDate(inv.issued)} ·{' '}
+          <span className={cn(v.overdue && 'font-semibold text-red-600')}>
+            {v.status === 'paid'
+              ? `paid ${v.lastReceipt ? shortDate(v.lastReceipt.receivedAt.slice(0, 10)) : ''}`
+              : v.overdue
+                ? `${v.daysOverdue} day${v.daysOverdue === 1 ? '' : 's'} overdue (due ${shortDate(inv.due)})`
+                : v.status === 'draft'
+                  ? `issues ${shortDate(inv.issued)}`
+                  : `due ${shortDate(inv.due)}`}
+          </span>
+        </p>
+        {v.pendingReport && (
+          <p className="mt-1 text-xs text-cyan-700 dark:text-cyan-300">
+            You reported {money2(v.pendingReport.amount)} sent {shortDate(v.pendingReport.sentDate)} · memo “
+            {v.pendingReport.memo}” — HeyVacay is confirming.
+          </p>
+        )}
+        {v.status === 'paid' && v.lastReceipt && (
+          <p className="mt-1 text-xs text-emerald-700">
+            Receipt: {money2(v.paid)} received {longDate(v.lastReceipt.receivedAt)} · confirmed by HeyVacay
+          </p>
+        )}
+      </button>
+
+      <div className="flex items-center justify-between gap-4 sm:justify-end">
+        <div className="text-right">
+          <p
+            className={cn(
+              'font-display text-lg font-bold tabular-nums',
+              v.overdue ? 'text-red-600' : v.status === 'paid' ? 'text-slate-400' : 'text-slate-900'
+            )}
+          >
+            {money2(v.status === 'paid' ? v.paid : Math.max(0, v.balance))}
+          </p>
+          <p className="text-[11px] text-slate-400">
+            {v.lateFee > 0 ? (
+              <span className="text-red-600">incl. {money2(v.lateFee)} late fee</span>
+            ) : v.paid > 0 && v.status !== 'paid' ? (
+              `${money2(v.paid)} received`
+            ) : v.status === 'paid' ? (
+              'paid'
+            ) : (
+              'balance'
+            )}
+          </p>
+        </div>
+        <div className="flex shrink-0 items-center gap-1.5">
+          <Button size="sm" variant="outline" onClick={() => downloadInvoicePdf(inv)}>
+            PDF
+          </Button>
+          {payable ? (
+            <Button size="sm" variant={v.overdue ? 'danger' : 'primary'} onClick={onPay}>
+              I&apos;ve paid
+            </Button>
+          ) : (
+            <Button size="sm" variant="ghost" onClick={onOpen}>
+              View
+            </Button>
+          )}
+        </div>
+      </div>
+    </li>
   );
 }
 
@@ -238,174 +435,8 @@ function Row({ k, v }: { k: string; v: string }) {
   return (
     <div className="flex justify-between gap-3">
       <dt className="text-slate-400">{k}</dt>
-      <dd className="font-medium">{v}</dd>
+      <dd className="font-medium text-slate-700">{v}</dd>
     </div>
   );
 }
 
-function DunningBanner({ weeksLate }: { weeksLate: number }) {
-  if (weeksLate <= 0) return null;
-  let msg = `A 3% late fee applies for each week past the due date (${weeksLate} so far).`;
-  let tone = 'bg-amber-50 text-amber-800';
-  if (weeksLate >= 4) {
-    msg = 'Over 4 weeks late — new bookings are paused until the balance is cleared.';
-    tone = 'bg-red-50 text-red-700';
-  } else if (weeksLate >= 3) {
-    msg = 'Over 3 weeks late — invoiced (ACH) bookings are disabled; a credit card is required.';
-    tone = 'bg-red-50 text-red-700';
-  }
-  return (
-    <div className={cn('rounded-xl p-3 text-sm', tone)}>
-      {msg} Your account manager can waive fees if you&apos;ve already arranged payment.
-    </div>
-  );
-}
-
-function InvoiceSheet({
-  inv,
-  detailed,
-  company,
-  billTo,
-  signer,
-}: {
-  inv: {
-    period: string;
-    issued: string;
-    due: string;
-    lines: Line[];
-    subtotal: number;
-    tax: number;
-    total: number;
-    lateFee: number;
-  };
-  detailed: boolean;
-  company: string;
-  billTo: string;
-  signer?: string;
-}) {
-  return (
-    <Card className="print:shadow-none">
-      <div className="flex items-start justify-between">
-        <div>
-          <p className="font-display text-xl font-bold text-slate-900 dark:text-white">Invoice</p>
-          <p className="text-xs text-slate-500">
-            #{inv.period.replace('-', '')} · Issued {shortDate(inv.issued)} · Due {shortDate(inv.due)}
-          </p>
-        </div>
-        <div className="text-right text-xs text-slate-500">
-          <p className="font-semibold text-slate-700 dark:text-slate-200">{REMIT.entity}</p>
-          <p>{REMIT.address}</p>
-          <p>{REMIT.phone}</p>
-        </div>
-      </div>
-
-      <div className="mt-3 text-xs text-slate-500">
-        <span className="font-semibold text-slate-600 dark:text-slate-300">Bill to:</span> {company}{' '}
-        · {billTo}
-      </div>
-
-      <div className="mt-4 overflow-x-auto">
-        <table className="w-full text-left text-xs">
-          <thead>
-            <tr className="border-b border-slate-200 text-slate-400 dark:border-white/10">
-              {detailed ? (
-                <>
-                  <th className="py-1.5 pr-2">Traveler</th>
-                  <th className="py-1.5 pr-2">Dept / Title</th>
-                  <th className="py-1.5 pr-2">Item</th>
-                  <th className="py-1.5 pr-2">Dates</th>
-                  <th className="py-1.5 pr-2 text-right">Nights</th>
-                  <th className="py-1.5 pr-2 text-right">Base</th>
-                  <th className="py-1.5 pr-2 text-right">Tax</th>
-                  <th className="py-1.5 text-right">Total</th>
-                </>
-              ) : (
-                <>
-                  <th className="py-1.5 pr-2">Item</th>
-                  <th className="py-1.5 text-right">Total</th>
-                </>
-              )}
-            </tr>
-          </thead>
-          <tbody>
-            {inv.lines.map((l) => (
-              <tr key={l.booking.id} className="border-b border-slate-100 dark:border-white/5">
-                {detailed ? (
-                  <>
-                    <td className="py-1.5 pr-2 font-medium text-slate-700 dark:text-slate-200">
-                      {l.travelerName}
-                    </td>
-                    <td className="py-1.5 pr-2 text-slate-500">
-                      {l.department} · {l.title}
-                    </td>
-                    <td className="py-1.5 pr-2 text-slate-500">
-                      {l.booking.title}
-                      {l.booking.airline ? ` · ${l.booking.airline}` : ''}
-                      {l.booking.roomType ? ` · ${l.booking.roomType}` : ''}
-                    </td>
-                    <td className="py-1.5 pr-2 text-slate-500">
-                      {dateRange(l.booking.startDate, l.booking.endDate)}
-                    </td>
-                    <td className="py-1.5 pr-2 text-right">{l.nights || '—'}</td>
-                    <td className="py-1.5 pr-2 text-right">{money(l.base)}</td>
-                    <td className="py-1.5 pr-2 text-right">{money(l.tax)}</td>
-                    <td className="py-1.5 text-right font-medium">{money(l.total)}</td>
-                  </>
-                ) : (
-                  <>
-                    <td className="py-1.5 pr-2 text-slate-600 dark:text-slate-300">
-                      {l.booking.title} — {l.travelerName}
-                    </td>
-                    <td className="py-1.5 text-right font-medium">{money(l.total)}</td>
-                  </>
-                )}
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-
-      <div className="mt-4 ml-auto w-full max-w-xs space-y-1 text-sm">
-        <Row k="Subtotal" v={money(inv.subtotal)} />
-        <Row k="Tax" v={money(inv.tax)} />
-        {inv.lateFee > 0 && <Row k="Late fee" v={money(inv.lateFee)} />}
-        <div className="flex justify-between border-t border-slate-200 pt-1 font-display text-base font-bold dark:border-white/10">
-          <span>Amount due</span>
-          <span>{money(inv.total + inv.lateFee)}</span>
-        </div>
-      </div>
-
-      <div className="mt-6 flex items-end justify-between border-t border-slate-200 pt-3 text-xs text-slate-400 dark:border-white/10">
-        <p>
-          Net {DUE_DAYS} terms. Remit to {REMIT.entity}, {REMIT.bankName} routing {REMIT.routing},
-          acct {REMIT.account}. Questions: {REMIT.email}.
-        </p>
-        <div className="text-right">
-          <p className="font-[cursive] text-base text-slate-700 dark:text-slate-200">
-            {signer || 'HeyVacay, Inc.'}
-          </p>
-          <p>Authorized · HeyVacay, Inc.</p>
-        </div>
-      </div>
-    </Card>
-  );
-}
-
-/* Payment-reported flag, kept per-period in localStorage (per-viewer). */
-function paidKey(period: string) {
-  return `hv_ent_invoice_paid_${period}`;
-}
-function readPaid(period: string): boolean {
-  try {
-    return localStorage.getItem(paidKey(period)) === '1';
-  } catch {
-    return false;
-  }
-}
-function writePaid(period: string) {
-  try {
-    localStorage.setItem(paidKey(period), '1');
-  } catch {
-    /* ignore */
-  }
-}

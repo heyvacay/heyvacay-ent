@@ -16,6 +16,7 @@ import { HomeCityGate } from './HomeCityGate';
 import { ApprovalUndoToasts } from './ApprovalUndo';
 import { NotificationBell } from './NotificationBell';
 import { BudgetGuard } from './BudgetGuard';
+import { InvoiceAlerts, InvoiceNavBadge } from '@/components/invoices/InvoiceAlerts';
 import { clearSignedIn } from '@/lib/session';
 import { authLogout } from '@/lib/auth/client';
 import {
@@ -326,6 +327,7 @@ export default function AppShell({ children }: { children: ReactNode }) {
                     className={cn('h-[18px] w-[18px]', active && 'text-brand-dark')}
                   />
                   {item.label}
+                  {item.href === '/app/invoices' && <InvoiceNavBadge />}
                 </Link>
               );
             })}
@@ -559,6 +561,9 @@ export default function AppShell({ children }: { children: ReactNode }) {
       <ApprovalUndoToasts />
       {/* Headless engine: budget alerts + auto policies (see lib/autoPolicy). */}
       <BudgetGuard />
+      {/* Shared invoices: keeps booking invoices generated and pops up overdue
+          invoices for admins who can pay (never while viewing-as). */}
+      {!viewingAs && <InvoiceAlerts suppressed={welcome} />}
     </div>
   );
 }

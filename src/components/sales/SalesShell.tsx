@@ -14,6 +14,7 @@ import {
   Wallet,
 } from '@/components/icons';
 import { useCrm } from '@/lib/crmStore';
+import { useInvoicesForCompanies } from '@/lib/invoiceSync';
 import {
   groupHits,
   hasWorkspace,
@@ -60,6 +61,9 @@ function GlobalSearch() {
 
   const wsIds = useMemo(() => companies.filter(hasWorkspace).map((c) => c.id), [companies]);
   const { workspaces, loading: wsLoading } = useCompanyWorkspaces(wsIds, armed);
+  // Shared invoices (same store Enterprise reads), loaded once search is used.
+  const invIds = useMemo(() => (armed ? companies.map((c) => c.id) : []), [armed, companies]);
+  const { byCompany: invoices } = useInvoicesForCompanies(invIds, 30000);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -84,8 +88,8 @@ function GlobalSearch() {
   }, []);
 
   const groups = useMemo(
-    () => groupHits(searchNova(q, companies, workspaces), 5),
-    [q, companies, workspaces]
+    () => groupHits(searchNova(q, companies, workspaces, invoices), 5),
+    [q, companies, workspaces, invoices]
   );
   const flat = useMemo(() => groups.flatMap((g) => g.hits), [groups]);
 

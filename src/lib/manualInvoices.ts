@@ -1,17 +1,25 @@
 'use client';
 
 /**
- * Manual / on-demand invoices generated from the CRM Invoicing Center.
+ * Custom (on-demand) invoices composed in Nova — any time, for any amount —
+ * with line items for charges that don't come from a booking (airline change
+ * fees, hotel incidentals, support/service charges, …).
  *
- * The period invoices in `invoicing.ts` are auto-built from a company's
- * confirmed bookings every 30 days. These are different: a rep composes one on
- * demand — any time, for any amount (including $0) — with custom line items for
- * charges that don't come from a booking (airline change fees, hotel incidentals,
- * support/service charges, etc.). They can also fold in a period's booking lines.
+ * They are now ordinary records in the SHARED invoice store (kind: 'manual'),
+ * so the customer sees them in their Invoice Center too. This module keeps the
+ * line categories and migrates invoices an older build saved only in this
+ * browser (`hv_crm_manual_invoices_<companyId>`) into the shared store.
  *
- * Persisted per company under `hv_crm_manual_invoices_<companyId>` so they show
- * alongside the period invoices and can be re-printed or marked paid later.
+ * No tax: totals are the sum of the lines (hotel rates already include taxes).
  */
+
+import { runInvoiceOp } from './invoiceSync';
+import {
+  addDaysISO,
+  lineAmount,
+  type InvoiceBillTo,
+  type SharedInvoice,
+} from './sharedInvoices';
 
 export const LINE_CATEGORIES = [
   'Travel booking',
@@ -25,93 +33,110 @@ export const LINE_CATEGORIES = [
 
 export type LineCategory = (typeof LINE_CATEGORIES)[number];
 
-export interface ManualLineItem {
-  id: string;
-  category: LineCategory;
-  description: string;
-  quantity: number;
-  /** Unit amount in dollars. May be negative (e.g. a discount/credit). */
-  unitAmount: number;
-}
-
-export interface ManualInvoice {
+interface LegacyManualInvoice {
   id: string;
   companyId: string;
   number: string;
   billTo: string;
-  issued: string; // YYYY-MM-DD
-  due: string; // YYYY-MM-DD
-  items: ManualLineItem[];
-  taxRatePct: number; // applied to taxable positive lines
+  issued: string;
+  due: string;
+  items: { id: string; category: string; description: string; quantity: number; unitAmount: number }[];
   notes?: string;
   poNumber?: string;
-  subtotal: number;
-  tax: number;
-  total: number;
   paid: boolean;
   createdBy: string;
-  createdAt: string; // ISO
+  createdAt: string;
 }
 
-const key = (companyId: string) => `hv_crm_manual_invoices_${companyId}`;
+const legacyKey = (companyId: string) => `hv_crm_manual_invoices_${companyId}`;
 
-export function lineAmount(l: Pick<ManualLineItem, 'quantity' | 'unitAmount'>): number {
-  return Math.round((Number(l.quantity) || 0) * (Number(l.unitAmount) || 0) * 100) / 100;
-}
-
-/** Totals for a draft set of items + tax rate. Tax applies to positive lines only. */
-export function computeTotals(
-  items: Pick<ManualLineItem, 'quantity' | 'unitAmount'>[],
-  taxRatePct: number
-): { subtotal: number; tax: number; total: number } {
-  const subtotal = items.reduce((s, l) => s + lineAmount(l), 0);
-  const taxable = items.reduce((s, l) => {
-    const amt = lineAmount(l);
-    return amt > 0 ? s + amt : s;
-  }, 0);
-  const tax = Math.round(taxable * ((Number(taxRatePct) || 0) / 100) * 100) / 100;
-  const total = Math.round((subtotal + tax) * 100) / 100;
-  return { subtotal, tax, total };
-}
-
-export function listManualInvoices(companyId: string): ManualInvoice[] {
+/**
+ * One-time move of locally-saved custom invoices into the shared store. Tax that
+ * an old build added is dropped (totals = sum of lines). Returns how many moved.
+ */
+export async function migrateLegacyManualInvoices(
+  companyId: string,
+  existing: SharedInvoice[],
+  billTo: InvoiceBillTo,
+  actor: string
+): Promise<number> {
+  let list: LegacyManualInvoice[] = [];
   try {
-    const raw = localStorage.getItem(key(companyId));
-    if (!raw) return [];
-    const parsed = JSON.parse(raw) as ManualInvoice[];
-    return Array.isArray(parsed) ? parsed : [];
+    const raw = localStorage.getItem(legacyKey(companyId));
+    if (!raw) return 0;
+    const parsed = JSON.parse(raw);
+    list = Array.isArray(parsed) ? parsed : [];
   } catch {
-    return [];
+    return 0;
   }
-}
-
-function writeAll(companyId: string, list: ManualInvoice[]) {
+  let moved = 0;
+  for (const m of list) {
+    const id = `inv_m_${m.id}`;
+    if (existing.some((x) => x.id === id)) continue;
+    const lines = (m.items ?? []).map((it) => ({
+      id: it.id,
+      category: it.category,
+      description: it.description || it.category,
+      quantity: Number(it.quantity) || 0,
+      unitAmount: Number(it.unitAmount) || 0,
+      amount: lineAmount(it),
+    }));
+    const termDays = Math.max(
+      0,
+      Math.round((new Date(m.due).getTime() - new Date(m.issued).getTime()) / 86400000)
+    );
+    const inv: SharedInvoice = {
+      id,
+      companyId,
+      kind: 'manual',
+      number: m.number,
+      billTo: { ...billTo, name: m.billTo || billTo.name },
+      issued: m.issued,
+      due: m.due || addDaysISO(m.issued, 30),
+      terms: `Net ${termDays}`,
+      poNumber: m.poNumber,
+      notes: m.notes,
+      lines,
+      subtotal: 0,
+      total: 0,
+      reports: [],
+      payments: [],
+      audit: [],
+      createdAt: m.createdAt,
+      createdBy: m.createdBy,
+      updatedAt: m.createdAt,
+      rev: 0,
+    };
+    const res = await runInvoiceOp(companyId, id, { type: 'create', invoice: inv }, {
+      name: m.createdBy || actor,
+      side: 'heyvacay',
+    });
+    if (res.ok) {
+      moved += 1;
+      if (m.paid) {
+        await runInvoiceOp(
+          companyId,
+          id,
+          {
+            type: 'confirm_payment',
+            receipt: {
+              id: `pay_${m.id}`,
+              receivedAt: `${m.issued}T12:00`,
+              amount: res.invoice?.total ?? 0,
+              comments: 'Marked paid before shared invoices (migrated).',
+              confirmedBy: actor,
+              confirmedAt: new Date().toISOString(),
+            },
+          },
+          { name: actor, side: 'heyvacay' }
+        );
+      }
+    }
+  }
   try {
-    localStorage.setItem(key(companyId), JSON.stringify(list));
+    localStorage.removeItem(legacyKey(companyId));
   } catch {
     /* ignore */
   }
-}
-
-/** Next sequential display number for a company, e.g. "INV-0003". */
-export function nextManualNumber(companyId: string): string {
-  const n = listManualInvoices(companyId).length + 1;
-  return `INV-${String(n).padStart(4, '0')}`;
-}
-
-export function saveManualInvoice(inv: ManualInvoice): ManualInvoice {
-  const list = listManualInvoices(inv.companyId);
-  const idx = list.findIndex((x) => x.id === inv.id);
-  const next = idx >= 0 ? list.map((x) => (x.id === inv.id ? inv : x)) : [inv, ...list];
-  writeAll(inv.companyId, next);
-  return inv;
-}
-
-export function setManualInvoicePaid(companyId: string, id: string, paid: boolean) {
-  const list = listManualInvoices(companyId).map((x) => (x.id === id ? { ...x, paid } : x));
-  writeAll(companyId, list);
-}
-
-export function deleteManualInvoice(companyId: string, id: string) {
-  writeAll(companyId, listManualInvoices(companyId).filter((x) => x.id !== id));
+  return moved;
 }

@@ -444,3 +444,42 @@ export async function saveRecord(
   if (!pk) return;
   await writeScoped(pk, [{ pk, sk: `${name}#root`, data } as Row], new Set([name]));
 }
+
+/* ------------------------------------------------------------------ */
+/* Single-item helpers (invoices, payment proofs)                      */
+/* ------------------------------------------------------------------ */
+
+/** Upsert ONE item at `<prefix>#<key>` without touching any other row. */
+export async function putCollectionItem(
+  pk: string,
+  prefix: string,
+  key: string,
+  item: unknown
+): Promise<void> {
+  if (!pk || !key) return;
+  await putOne(pk, `${prefix}#${key}`, item);
+}
+
+/** Read ONE item at `<prefix>#<key>` (null when missing). */
+export async function loadCollectionItem<T = unknown>(
+  pk: string,
+  prefix: string,
+  key: string
+): Promise<T | null> {
+  if (!pk || !key) return null;
+  const sk = `${prefix}#${key}`;
+  const fromMem = () => (memCompany(pk).get(sk)?.data as T | undefined) ?? null;
+  const doc = await getDocClient();
+  if (!doc) return fromMem();
+  try {
+    const res = await doc.query({
+      TableName: WORKSPACE_TABLE,
+      KeyConditionExpression: 'pk = :pk AND sk = :sk',
+      ExpressionAttributeValues: { ':pk': pk, ':sk': sk },
+    });
+    const row = res.Items?.[0];
+    return row ? (row.data as T) : fromMem();
+  } catch {
+    return fromMem();
+  }
+}
