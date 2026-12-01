@@ -54,6 +54,8 @@ export interface CompanySetup {
   rosterIntegration?: string;
   /** Departments defined during setup (so department heads can be assigned). */
   departments?: string[];
+  /** HR / identity integrations departments are synced from (workday, bamboohr…). */
+  departmentSyncSources?: string[];
   /** Whether pre-trip approval is required by default (captured in setup). */
   requireApproval?: boolean;
   /** Company-wide default ground-transport policy (rideshare vs. rental car).

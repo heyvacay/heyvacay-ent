@@ -8,6 +8,7 @@ import { useStore } from '@/lib/store';
 import { sendEmail } from '@/lib/email';
 import type { AutoPolicyMode, SignInMethod } from '@/lib/types';
 import { AutoPolicySetupStep } from './AutoPolicies';
+import { DEPARTMENT_SOURCES, DepartmentSync } from './DepartmentSync';
 import { AUTO_POLICY_MODES } from '@/lib/autoPolicy';
 import {
   Sparkles,
@@ -123,6 +124,17 @@ export function SetupWizard({ onDone }: { onDone: () => void }) {
     setup.departments?.length ? setup.departments : ['Engineering', 'Sales', 'Operations']
   );
   const [deptInput, setDeptInput] = useState('');
+  // Departments can be typed in, or synced from one or more HR/identity systems.
+  const [deptSources, setDeptSources] = useState<string[]>(
+    setup.departmentSyncSources?.length
+      ? setup.departmentSyncSources
+      : setup.rosterIntegration && setup.rosterIntegration !== 'okta'
+        ? [setup.rosterIntegration]
+        : []
+  );
+  const [deptMode, setDeptMode] = useState<'manual' | 'sync'>(
+    setup.departmentSyncSources?.length || setup.signInMethod === 'integration' ? 'sync' : 'manual'
+  );
   // Budget & auto policies step.
   const [autoMode, setAutoMode] = useState<AutoPolicyMode>(
     state.autoPolicy?.mode && state.autoPolicy.mode !== 'off' ? state.autoPolicy.mode : 'recommend'
@@ -184,7 +196,10 @@ export function SetupWizard({ onDone }: { onDone: () => void }) {
       // never applied, so nothing ever landed in Approvals.
       setCompanyApprovalMode(requireApproval ? 'pre_approval' : 'open');
     } else if (step.key === 'departments') {
-      setCompanySetup({ departments });
+      setCompanySetup({
+        departments,
+        departmentSyncSources: deptMode === 'sync' ? deptSources : [],
+      });
     } else if (step.key === 'autopolicy') {
       saveAutoPolicy();
     }
@@ -484,6 +499,47 @@ export function SetupWizard({ onDone }: { onDone: () => void }) {
                 <p className="mt-2 text-sm text-slate-500">
                   Used for budgets, reporting, and so you can hand travel-rule setup to a department head.
                 </p>
+                <div className="mt-4 inline-flex rounded-xl bg-slate-100 p-1 dark:bg-slate-800">
+                  {(
+                    [
+                      ['manual', 'Enter them myself'],
+                      ['sync', 'Sync from an integration'],
+                    ] as const
+                  ).map(([k, l]) => (
+                    <button
+                      key={k}
+                      type="button"
+                      onClick={() => setDeptMode(k)}
+                      className={cn(
+                        'rounded-lg px-3.5 py-1.5 text-sm font-semibold transition',
+                        deptMode === k
+                          ? 'bg-white text-slate-900 shadow-sm dark:bg-slate-700 dark:text-white'
+                          : 'text-slate-500 hover:text-slate-700'
+                      )}
+                    >
+                      {l}
+                    </button>
+                  ))}
+                </div>
+                {deptMode === 'sync' && (
+                  <div className="mt-4 rounded-2xl border border-slate-200 p-4 dark:border-slate-700">
+                    <DepartmentSync
+                      selected={deptSources}
+                      onSelected={setDeptSources}
+                      onImported={(found) =>
+                        setDepartments((cur) => [
+                          ...cur,
+                          ...found.filter((d) => !cur.some((x) => x.toLowerCase() === d.toLowerCase())),
+                        ])
+                      }
+                    />
+                  </div>
+                )}
+                {deptMode === 'sync' && (
+                  <p className="mt-4 text-xs font-semibold uppercase tracking-wide text-slate-400">
+                    Departments so far — you can still add or remove any
+                  </p>
+                )}
                 <div className="mt-4 flex flex-wrap gap-2">
                   {departments.map((d) => (
                     <span key={d} className="inline-flex items-center gap-1.5 rounded-full bg-slate-100 px-3 py-1.5 text-sm font-medium text-slate-700 dark:bg-slate-800 dark:text-slate-100">
@@ -553,7 +609,14 @@ export function SetupWizard({ onDone }: { onDone: () => void }) {
                     {signIn === 'integration' && rosterIntegration && ` · ${ROSTER_INTEGRATIONS.find((r) => r.key === rosterIntegration)?.label}`}
                   </ReviewRow>
                   <ReviewRow label="Approvals">{requireApproval ? 'Trips need approval' : 'Book freely (in policy)'}</ReviewRow>
-                  <ReviewRow label="Departments">{departments.length ? departments.join(', ') : 'None yet'}</ReviewRow>
+                  <ReviewRow label="Departments">
+                    {departments.length ? departments.join(', ') : 'None yet'}
+                    {deptMode === 'sync' && deptSources.length > 0 && (
+                      <span className="block text-xs text-slate-400">
+                        Synced from {deptSources.map((id) => DEPARTMENT_SOURCES.find((s) => s.id === id)?.label ?? id).join(', ')}
+                      </span>
+                    )}
+                  </ReviewRow>
                   <ReviewRow label="Auto policies">
                     {AUTO_POLICY_MODES.find((m) => m.value === autoMode)?.label}
                     {Number(annualBudget) > 0 && ` · $${Math.round(Number(annualBudget)).toLocaleString('en-US')} annual budget`}

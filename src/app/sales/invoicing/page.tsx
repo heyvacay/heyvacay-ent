@@ -116,7 +116,11 @@ export default function CrmInvoicingPage() {
       .map((c) => {
         const st = readAccountState(c.id) ?? remote[c.id] ?? null;
         const kyc = st?.billing?.netKyc ?? null;
-        return { company: c, state: st, kyc, ar: rollup(byCompany[c.id] ?? [], now) };
+        // Invoices already being issued means Net 30 is set up — KYC is on file
+        // even if this workspace has no KYC record (e.g. set up before the flow).
+        const invoicesActive = (byCompany[c.id] ?? []).some((i) => !i.voided);
+        const net30 = kyc?.status === 'approved' || invoicesActive;
+        return { company: c, state: st, kyc, net30, invoicesActive, ar: rollup(byCompany[c.id] ?? [], now) };
       });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [workspaceCompanies, query, refresh, mounted, byCompany, remote]);
@@ -151,7 +155,7 @@ export default function CrmInvoicingPage() {
   const ar = useMemo(() => {
     const t = { outstanding: 0, overdue: 0, reported: 0, collected: 0, net30: 0 };
     for (const r of rows) {
-      if (r.kyc?.status === 'approved') t.net30 += 1;
+      if (r.net30) t.net30 += 1;
       t.outstanding += r.ar.outstanding;
       t.overdue += r.ar.overdue;
       t.reported += r.ar.reported;
@@ -239,7 +243,9 @@ export default function CrmInvoicingPage() {
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-sm font-semibold text-slate-800">{r.company.name}</span>
                     <span className="mt-0.5 flex flex-wrap items-center gap-1.5">
-                      {r.kyc ? (
+                      {r.net30 ? (
+                        <Badge color="green">Net 30</Badge>
+                      ) : r.kyc ? (
                         <Badge color={KYC_COLOR[r.kyc.status]}>{KYC_LABEL[r.kyc.status]}</Badge>
                       ) : (
                         <span className="text-[11px] text-slate-400">No KYC</span>
@@ -280,6 +286,7 @@ export default function CrmInvoicingPage() {
               <KycPanel
                 companyName={selected.company.name}
                 kyc={selected.kyc}
+                invoicesActive={selected.invoicesActive}
                 hasAccount={!!selected.state}
                 reviewNote={reviewNote}
                 setReviewNote={setReviewNote}
@@ -323,6 +330,7 @@ function Tile({ label, value, sub, tone }: { label: string; value: string; sub: 
 function KycPanel({
   companyName,
   kyc,
+  invoicesActive,
   hasAccount,
   reviewNote,
   setReviewNote,
@@ -331,6 +339,7 @@ function KycPanel({
 }: {
   companyName: string;
   kyc: Net30Kyc | null;
+  invoicesActive: boolean;
   hasAccount: boolean;
   reviewNote: string;
   setReviewNote: (v: string) => void;
@@ -342,10 +351,24 @@ function KycPanel({
     <Card>
       <h2 className="mb-1 flex items-center gap-2 font-display text-lg font-bold text-slate-900 dark:text-white">
         <Shield className="h-5 w-5 text-brand-dark" /> Net 30 / KYC
-        {kyc && <Badge color={KYC_COLOR[kyc.status]}>{KYC_LABEL[kyc.status]}</Badge>}
+        {kyc?.status === 'approved' || (invoicesActive && !kyc) ? (
+          <Badge color="green">Active</Badge>
+        ) : (
+          kyc && <Badge color={KYC_COLOR[kyc.status]}>{KYC_LABEL[kyc.status]}</Badge>
+        )}
       </h2>
 
-      {!kyc ? (
+      {invoicesActive && (!kyc || kyc.status === 'sent') ? (
+        <div className="rounded-xl bg-emerald-50 p-3 text-sm text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-300">
+          <p className="font-medium">
+            <Check className="mr-1 inline h-4 w-4" /> Net 30 is active — {companyName} is already being invoiced.
+          </p>
+          <p className="mt-1 text-xs text-emerald-700/80 dark:text-emerald-300/80">
+            Nothing to set up. KYC was completed when invoicing was arranged
+            {kyc?.status === 'sent' ? '; the extra application that was sent can be ignored' : ''}.
+          </p>
+        </div>
+      ) : !kyc ? (
         <div>
           <p className="mb-3 text-sm text-slate-500">
             {companyName} isn&apos;t on Net 30 yet. Send the KYC application to the account owner —

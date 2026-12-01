@@ -57,14 +57,19 @@ export function NovaInvoicesPanel({
   const [showDeleted, setShowDeleted] = useState(false);
   const [flash, setFlash] = useState('');
 
-  const net30 = accountState?.billing?.netKyc?.status === 'approved';
+  // Approved KYC — or invoices already being issued (Net 30 set up before the
+  // in-app KYC flow existed) — means Net 30 is live (no "set up KYC" prompt).
+  // Automatic monthly booking invoices still only run for an approved Net 30,
+  // so an account invoiced by hand never gets duplicate period invoices.
+  const kycApproved = accountState?.billing?.netKyc?.status === 'approved';
+  const net30 = kycApproved || invoices.some((i) => !i.voided);
   const userName = useCallback(
     (id: string) => accountState?.users.find((u) => u.id === id)?.name ?? 'Traveler',
     [accountState]
   );
   usePeriodInvoiceSync({
     companyId,
-    enabled: net30,
+    enabled: kycApproved,
     ready,
     invoices,
     bookings: accountState?.bookings,
@@ -113,7 +118,11 @@ export function NovaInvoicesPanel({
           </h2>
           <p className="mt-0.5 text-xs text-slate-400">
             Same records {companyName} sees in Enterprise → Invoices.{' '}
-            {net30 ? 'Booking invoices are generated every 30 days.' : 'Booking invoices start once Net 30 is approved.'}
+            {kycApproved
+              ? 'Booking invoices are generated every 30 days.'
+              : net30
+                ? 'Invoices for this account are issued here in Nova.'
+                : 'Booking invoices start once Net 30 is approved.'}
           </p>
         </div>
         <Button size="sm" onClick={() => setDialog({ kind: 'compose' })}>

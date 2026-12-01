@@ -19,7 +19,7 @@ import 'server-only';
  */
 
 import { WORKSPACE_TABLE, AWS_REGION } from '@/lib/config.server';
-import { isDemoCompany, stripDemoRecords } from './tenantGuard';
+import { stripDemoRecords } from './tenantGuard';
 import type {
   AppState,
   Booking,
@@ -398,10 +398,9 @@ export async function saveWorkspace(
   if (stamped && stamped !== companyId) {
     throw new Error('Workspace belongs to a different company.');
   }
-  if (isDemoCompany(companyId)) {
-    // The demo workspace is local-only; never persist it server-side.
-    return;
-  }
+  // (The anonymous demo workspace never reaches here — the browser only syncs
+  // accounts with an id. A CRM account that shares the demo id, like Northwind
+  // in Nova, must still sync.)
   const clean = { ...data, state: stripDemoRecords(data.state) };
   await writeScoped(companyId, toRows(companyId, clean), MAIN_PREFIXES);
 }

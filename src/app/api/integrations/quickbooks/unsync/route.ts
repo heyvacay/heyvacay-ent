@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { getConnection } from '@/lib/integrations/tokenStore.server';
 import { deletePurchase } from '@/lib/integrations/quickbooks.server';
+import { authorizeCompany } from '@/lib/auth/tenant.server';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -19,6 +20,10 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: 'Invalid request body.' }, { status: 400 });
   }
   const companyId = String(body.companyId || '').trim();
+  {
+    const denied = await authorizeCompany(companyId);
+    if (denied) return denied;
+  }
   const ids: string[] = Array.isArray(body.expenseIds)
     ? (body.expenseIds as unknown[]).map((x) => String(x)).filter(Boolean)
     : [];

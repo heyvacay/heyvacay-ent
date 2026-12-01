@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { cardDisconnect } from '@/lib/integrations/cards.server';
+import { authorizeCompany } from '@/lib/auth/tenant.server';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -13,6 +14,10 @@ export async function POST(req: Request, ctx: { params: Promise<{ provider: stri
     return NextResponse.json({ error: 'Invalid request body.' }, { status: 400 });
   }
   const companyId = String(body.companyId || '').trim();
+  {
+    const denied = await authorizeCompany(companyId);
+    if (denied) return denied;
+  }
   if (!companyId) return NextResponse.json({ error: 'companyId is required.' }, { status: 400 });
   await cardDisconnect(provider, companyId);
   return NextResponse.json({ ok: true });

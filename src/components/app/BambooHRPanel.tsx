@@ -1,5 +1,6 @@
 'use client';
 
+import { departmentsFrom } from './DepartmentSync';
 import { useCallback, useEffect, useState } from 'react';
 import { useStore } from '@/lib/store';
 import { Badge, Button, Card, Input } from '@/components/app/ui';
@@ -22,7 +23,7 @@ interface DirPerson {
  * the live directory, then import employees as HeyVacay people (deduped by email).
  */
 export function BambooHRPanel({ integration }: { integration: Integration }) {
-  const { state, setIntegrationStatus, inviteUser } = useStore();
+  const { state, setIntegrationStatus, inviteUser, setCompanySetup } = useStore();
   const companyId = state.company.id;
 
   const [loading, setLoading] = useState(true);
@@ -86,6 +87,7 @@ export function BambooHRPanel({ integration }: { integration: Integration }) {
         return;
       }
       const people: DirPerson[] = data.people || [];
+      mergeDepartments(people);
       const existing = new Set(state.users.map((u) => u.email.toLowerCase()));
       let added = 0;
       let skipped = 0;
@@ -115,6 +117,13 @@ export function BambooHRPanel({ integration }: { integration: Integration }) {
       setBusy(false);
     }
   };
+
+  // Departments in the HR system become company departments (budgets, rules).
+  function mergeDepartments(people: { department?: string }[]) {
+    const cur = state.company.setup?.departments ?? [];
+    const found = departmentsFrom(people).filter((d) => !cur.some((x) => x.toLowerCase() === d.toLowerCase()));
+    if (found.length) setCompanySetup({ departments: [...cur, ...found] });
+  }
 
   const disconnect = async () => {
     setBusy(true);

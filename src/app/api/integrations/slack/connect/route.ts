@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { connect, slackOAuthConfigured, slackAuthorizeUrl } from '@/lib/integrations/slack.server';
 import { SLACK } from '@/lib/config.server';
+import { authorizeCompany } from '@/lib/auth/tenant.server';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -24,6 +25,10 @@ function appOrigin(req: Request): string {
  */
 export async function GET(req: Request) {
   const companyId = new URL(req.url).searchParams.get('companyId')?.trim() || '';
+  {
+    const denied = await authorizeCompany(companyId);
+    if (denied) return denied;
+  }
   if (!companyId) return NextResponse.json({ error: 'companyId is required.' }, { status: 400 });
   if (!slackOAuthConfigured())
     return NextResponse.json({ error: 'The HeyVacay Slack app is not configured on the server.' }, { status: 503 });
@@ -44,6 +49,10 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: 'Invalid request body.' }, { status: 400 });
   }
   const companyId = String(body.companyId || '').trim();
+  {
+    const denied = await authorizeCompany(companyId);
+    if (denied) return denied;
+  }
   const webhookUrl = String(body.webhookUrl || '').trim();
   if (!companyId || !webhookUrl) {
     return NextResponse.json({ error: 'companyId and webhookUrl are required.' }, { status: 400 });

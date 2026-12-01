@@ -24,7 +24,7 @@ export function useEnterpriseInvoices(opts: { pollMs?: number; enabled?: boolean
   const { state, activeUser, role, viewingAs } = useStore();
   const companyId = state.company.id;
   const kyc = state.billing?.netKyc;
-  const net30 = state.billing?.mode === 'net30' && kyc?.status === 'approved';
+  const kycNet30 = state.billing?.mode === 'net30' && kyc?.status === 'approved';
   const enabled = opts.enabled ?? true;
 
   const seed = useMemo(() => (typeof window === 'undefined' ? true : enterpriseSeedAllowed()), []);
@@ -33,6 +33,10 @@ export function useEnterpriseInvoices(opts: { pollMs?: number; enabled?: boolean
     pollMs: opts.pollMs ?? 5000,
     seed,
   });
+
+  // Invoices already being issued = Net 30 is set up (KYC done when invoicing
+  // was arranged), even if this workspace has no KYC record.
+  const net30 = kycNet30 || invoices.some((i) => !i.voided);
 
   const billTo: InvoiceBillTo = useMemo(
     () => ({
@@ -52,7 +56,8 @@ export function useEnterpriseInvoices(opts: { pollMs?: number; enabled?: boolean
   // Only admins run it (idempotent; the server keeps a single copy).
   usePeriodInvoiceSync({
     companyId,
-    enabled: enabled && net30 && role === 'admin',
+    // Automatic monthly invoices only for an approved Net 30 (see net30 note).
+    enabled: enabled && kycNet30 && role === 'admin',
     ready,
     invoices,
     bookings: state.bookings,

@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { connect } from '@/lib/integrations/teams.server';
+import { authorizeCompany } from '@/lib/auth/tenant.server';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -12,6 +13,10 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: 'Invalid body' }, { status: 400 });
   }
   const companyId = (body.companyId || '').trim();
+  {
+    const denied = await authorizeCompany(companyId);
+    if (denied) return denied;
+  }
   const webhookUrl = (body.webhookUrl || '').trim();
   if (!companyId || !webhookUrl) {
     return NextResponse.json({ error: 'companyId and webhookUrl are required.' }, { status: 400 });

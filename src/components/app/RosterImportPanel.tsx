@@ -1,5 +1,6 @@
 'use client';
 
+import { departmentsFrom } from './DepartmentSync';
 import { useCallback, useEffect, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { useStore } from '@/lib/store';
@@ -30,7 +31,7 @@ interface StatusResp {
  * then imports the live directory into the workspace as people (deduped by email).
  */
 export function RosterImportPanel({ integration }: { integration: Integration }) {
-  const { state, setIntegrationStatus, inviteUser } = useStore();
+  const { state, setIntegrationStatus, inviteUser, setCompanySetup } = useStore();
   const companyId = state.company.id;
   const params = useSearchParams();
   const api = `/api/integrations/roster/${integration.id}`;
@@ -103,6 +104,12 @@ export function RosterImportPanel({ integration }: { integration: Integration })
         setBanner({ kind: 'err', text: data?.error || 'Could not read the directory.' });
         return;
       }
+      // Departments in the HR system become company departments (budgets, rules).
+      const curDepts = state.company.setup?.departments ?? [];
+      const newDepts = departmentsFrom(data.people || []).filter(
+        (d) => !curDepts.some((x) => x.toLowerCase() === d.toLowerCase())
+      );
+      if (newDepts.length) setCompanySetup({ departments: [...curDepts, ...newDepts] });
       const existing = new Set(state.users.map((u) => u.email.toLowerCase()));
       let added = 0;
       let skipped = 0;

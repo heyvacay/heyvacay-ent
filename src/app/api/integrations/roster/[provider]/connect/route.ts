@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { getRosterProvider, rosterAuthorizeUrl, rosterConnectApiKey } from '@/lib/integrations/roster.server';
+import { authorizeCompany } from '@/lib/auth/tenant.server';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -11,6 +12,10 @@ export async function GET(req: Request, ctx: { params: Promise<{ provider: strin
   if (!def) return NextResponse.json({ error: 'Unknown provider.' }, { status: 404 });
   if (def.kind !== 'oauth') return NextResponse.json({ error: 'This provider connects with an API key.' }, { status: 400 });
   const companyId = new URL(req.url).searchParams.get('companyId')?.trim() || '';
+  {
+    const denied = await authorizeCompany(companyId);
+    if (denied) return denied;
+  }
   if (!companyId) return NextResponse.json({ error: 'companyId is required.' }, { status: 400 });
   if (!def.configured()) return NextResponse.json({ error: `${def.authProviderName} app is not configured on the server.` }, { status: 503 });
   const url = rosterAuthorizeUrl(provider, companyId);
@@ -28,6 +33,10 @@ export async function POST(req: Request, ctx: { params: Promise<{ provider: stri
     return NextResponse.json({ error: 'Invalid request body.' }, { status: 400 });
   }
   const companyId = String(body.companyId || '').trim();
+  {
+    const denied = await authorizeCompany(companyId);
+    if (denied) return denied;
+  }
   if (!companyId) return NextResponse.json({ error: 'companyId is required.' }, { status: 400 });
   const creds: Record<string, string> = {};
   for (const [k, v] of Object.entries(body)) {
