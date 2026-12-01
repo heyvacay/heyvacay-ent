@@ -5,7 +5,15 @@ import { cn } from '@/components/app/ui';
 import { Check, Lock, Receipt, Sparkles } from '@/components/icons';
 import { CameraCapture } from '@/components/app/CameraCapture';
 
-export type ScanInfo = { source: string; error?: string; lines?: number; reconciled?: boolean | null };
+export type ScanInfo = {
+  source: string;
+  error?: string;
+  lines?: number;
+  reconciled?: boolean | null;
+  /** Low-confidence scan: what Veryfi scored vs. the minimum we accept (0–1). */
+  confidence?: number;
+  minConfidence?: number;
+};
 
 /**
  * The receipt block of the expense editor: two clear paths —
@@ -25,6 +33,7 @@ export function ReceiptSection({
   onRemove,
   onView,
   autoOpenScan,
+  onKeepUnscanned,
 }: {
   image?: string;
   kind?: 'image' | 'pdf';
@@ -36,6 +45,8 @@ export function ReceiptSection({
   onRemove: () => void;
   onView: () => void;
   autoOpenScan?: boolean;
+  /** After a low-confidence scan: attach that photo as-is and enter details by hand. */
+  onKeepUnscanned?: () => void;
 }) {
   const scanUploadRef = useRef<HTMLInputElement>(null);
   const attachRef = useRef<HTMLInputElement>(null);
@@ -187,8 +198,37 @@ export function ReceiptSection({
           Reading your receipt — every line item, tax and tip…
         </div>
       )}
+      {!scanning && scanInfo?.source === 'low_confidence' && (
+        <div className="mt-3 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
+          <p className="font-semibold">This receipt isn’t clear enough to read reliably — please re-upload it.</p>
+          <p className="mt-1 text-red-700">
+            The scanner was only {Math.round((scanInfo.confidence ?? 0) * 100)}% sure of what it read (we need{' '}
+            {Math.round((scanInfo.minConfidence ?? 0.88) * 100)}%). Lay the receipt flat in good light, fit the
+            whole receipt in the frame, and avoid glare or folds.
+          </p>
+          <div className="mt-2.5 flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setChooser(true)}
+              className="rounded-lg bg-red-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-red-700"
+            >
+              Re-upload receipt
+            </button>
+            {!requireScan && onKeepUnscanned && (
+              <button
+                type="button"
+                onClick={onKeepUnscanned}
+                className="rounded-lg px-2 py-1.5 text-xs font-semibold text-red-700 hover:underline"
+              >
+                Attach this photo anyway and enter the details myself
+              </button>
+            )}
+          </div>
+        </div>
+      )}
       {!scanning &&
         scanInfo &&
+        scanInfo.source !== 'low_confidence' &&
         (scanInfo.source === 'veryfi' || scanInfo.source === 'ocr' ? (
           <div
             className={cn(

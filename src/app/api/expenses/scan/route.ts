@@ -12,7 +12,7 @@ export const dynamic = 'force-dynamic';
  */
 export async function GET() {
   return NextResponse.json({
-    veryfi: { configured: VERYFI.live, base: VERYFI.base },
+    veryfi: { configured: VERYFI.live, base: VERYFI.base, minConfidence: MIN_SCAN_CONFIDENCE },
     generic: { configured: RECEIPT_OCR.live },
   });
 }
@@ -90,6 +90,20 @@ const numOrNull = (x: unknown): number | null => {
 };
 const r2 = (n: number) => Math.round(n * 100) / 100;
 
+/**
+ * Minimum Veryfi confidence (0–1) to trust a scan. Below it we don't fill the
+ * form — the traveler is asked to re-upload a clearer photo. Veryfi's own
+ * guidance: field scores under ~0.8 are unstable, document OCR under ~0.92 may
+ * be corrupted; 0.88 sits between. Override with VERYFI_MIN_CONFIDENCE
+ * (accepts 0.88 or 88).
+ */
+const MIN_SCAN_CONFIDENCE = (() => {
+  const raw = Number(process.env.VERYFI_MIN_CONFIDENCE);
+  if (!Number.isFinite(raw) || raw <= 0) return 0.88;
+  const v = raw > 1 ? raw / 100 : raw;
+  return Math.min(0.99, Math.max(0.5, v));
+})();
+
 export interface ScannedLine {
   description: string;
   quantity: number;
@@ -143,9 +157,16 @@ function fromVeryfi(d: Record<string, unknown>) {
   }
   // A document-level discount that isn't already an item line becomes an adjustment.
   const adjustments = r2(extras - (lineDiscounts > 0 ? 0 : discount));
-  const fieldConf = [score(d.total), score(vendor.name), score(d.date)].filter(
-    (n): n is number => n != null
-  );
+  // Confidence of the fields the expense hinges on, plus Veryfi's whole-page
+  // OCR score when present (meta.ocr_score) — a blurry photo drags it down.
+  const meta = (val(d.meta) ?? {}) as Record<string, unknown>;
+  const pageOcr = Number(val(meta.ocr_score));
+  const fieldConf = [
+    score(d.total),
+    score(vendor.name),
+    score(d.date),
+    Number.isFinite(pageOcr) && pageOcr > 0 ? Math.min(1, pageOcr) : undefined,
+  ].filter((n): n is number => n != null);
   const sum = r2(lines.reduce((s, l) => s + l.total, 0));
   const computed = r2(sum + (tax ?? 0) + (tip ?? 0) + adjustments);
   return {
@@ -210,7 +231,17 @@ export async function POST(req: Request) {
         const d = await res.json().catch(() => null);
         const out = d && typeof d === 'object' ? fromVeryfi(d as Record<string, unknown>) : null;
         if (out && (out.merchant || out.amount || out.lineItems.length)) {
-          return NextResponse.json({ ...out, source: 'veryfi' });
+          // Not confident enough to trust: don't hand back values to autofill —
+          // ask for a clearer photo instead.
+          if (out.confidence != null && out.confidence < MIN_SCAN_CONFIDENCE) {
+            return NextResponse.json({
+              source: 'veryfi',
+              lowConfidence: true,
+              confidence: out.confidence,
+              minConfidence: MIN_SCAN_CONFIDENCE,
+            });
+          }
+          return NextResponse.json({ ...out, source: 'veryfi', minConfidence: MIN_SCAN_CONFIDENCE });
         }
         veryfiError = 'empty result';
       } else {

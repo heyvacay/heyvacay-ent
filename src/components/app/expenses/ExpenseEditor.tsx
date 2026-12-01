@@ -1,5 +1,6 @@
 'use client';
 
+import { CitySelect } from '@/components/app/CitySelect';
 import { MoneyInput } from '@/components/app/MoneyInput';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useStore } from '@/lib/store';
@@ -57,6 +58,9 @@ interface ScanResponse {
   category?: string;
   confidence?: number;
   reconciled?: boolean | null;
+  /** Veryfi wasn't sure enough of the read — ask for a clearer photo. */
+  lowConfidence?: boolean;
+  minConfidence?: number;
   lineItems?: {
     description: string;
     quantity: number;
@@ -138,6 +142,8 @@ export function ExpenseEditor({
 
   /* ---------------- receipt ---------------- */
   const [scanning, setScanning] = useState(false);
+  // The photo from a low-confidence scan, kept so it can still be attached as-is.
+  const lowConfFile = useRef<File | null>(null);
   const [scanInfo, setScanInfo] = useState<ScanInfo | null>(
     draft?.data.source === 'scan' && draft.data.scanSource
       ? { source: draft.data.scanSource, lines: draft.data.lineItems.length }
@@ -180,6 +186,19 @@ export function ExpenseEditor({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ image: raw, filename: file.name }),
       }).then((r) => r.json());
+      if (res.lowConfidence) {
+        // Don't fill anything from an unreliable read; drop the photo and ask
+        // for a clearer one (the traveler can still attach it as-is if allowed).
+        lowConfFile.current = file;
+        set({ receiptImage: undefined, receiptKind: undefined, receiptName: undefined, hasReceipt: false });
+        setScanInfo({
+          source: 'low_confidence',
+          confidence: res.confidence,
+          minConfidence: res.minConfidence,
+        });
+        return;
+      }
+      lowConfFile.current = null;
       const live = res.source === 'veryfi' || res.source === 'ocr';
       const lines = live
         ? (res.lineItems ?? []).map((l) =>
@@ -382,6 +401,13 @@ export function ExpenseEditor({
             })
           }
           autoOpenScan={autoScan}
+          onKeepUnscanned={() => {
+            const f = lowConfFile.current;
+            if (!f) return;
+            lowConfFile.current = null;
+            setScanInfo(null);
+            void onFile(f, 'attach');
+          }}
         />
         {receiptError && <p className="mt-2 text-sm font-medium text-red-600">{receiptError}</p>}
         {!data.receiptImage && data.receiptKind !== 'pdf' && (
@@ -445,17 +471,13 @@ export function ExpenseEditor({
             label="City"
             hint={`${city.label} · meals ${money(city.perDiem.meals)}/day · lodging ${money(city.perDiem.lodging)}/night`}
           >
-            <Input
-              list="hv-exp-cities"
+            <CitySelect
+              allowEmpty
               value={data.city}
-              onChange={(e) => set({ city: e.target.value })}
-              placeholder="Where was this spent?"
+              onSelect={(c) => set({ city: c })}
+              suggestions={cityOptions}
+              placeholder="Where was this spent? Search any city"
             />
-            <datalist id="hv-exp-cities">
-              {cityOptions.map((c) => (
-                <option key={c} value={c} />
-              ))}
-            </datalist>
           </Field>
           {data.category === 'Lodging' ? (
             <Field label="Nights">

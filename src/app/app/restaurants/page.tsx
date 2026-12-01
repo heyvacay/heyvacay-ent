@@ -3,7 +3,8 @@
 import { useEffect, useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import { useStore } from '@/lib/store';
-import { cancelRestaurant, prefetchRestaurantSearch, type Restaurant } from '@/lib/restaurants';
+import { prefetchRestaurantSearch, type Restaurant } from '@/lib/restaurants';
+import { DiningCancelModal } from '@/components/app/DiningCancelModal';
 import {
   listReservations,
   setReservationStatus,
@@ -52,10 +53,10 @@ export default function RestaurantsPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [scope, activeUser.id]);
 
-  const cancelReservation = async (r: DiningReservation) => {
-    if (r.source === 'opentable') {
-      await cancelRestaurant({ restaurantId: r.restaurantId, confirmation: r.confirmation });
-    }
+  // Cancelling opens a guided flow: OpenTable's API first, OpenTable's own
+  // manage page if the API can't cancel it. Only marked cancelled once done.
+  const [cancelling, setCancelling] = useState<DiningReservation | null>(null);
+  const markCancelled = (r: DiningReservation) => {
     setReservationStatus(scope, r.id, 'cancelled');
     refreshReservations();
   };
@@ -239,7 +240,7 @@ export default function RestaurantsPage() {
                   </p>
                   <p className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-slate-500">
                     <span className="inline-flex items-center gap-1">
-                      <Calendar className="h-3.5 w-3.5" /> {shortDate(r.date)} · {r.time}
+                      <Calendar className="h-3.5 w-3.5" /> {shortDate(r.date)} · {time12h(r.time)}
                     </span>
                     <span>Party of {r.partySize}</span>
                     {r.name && <span>Under {r.name}</span>}
@@ -262,7 +263,7 @@ export default function RestaurantsPage() {
                       </a>
                     )}
                     <button
-                      onClick={() => cancelReservation(r)}
+                      onClick={() => setCancelling(r)}
                       className="rounded-lg bg-white px-3 py-1.5 text-xs font-semibold text-red-600 ring-1 ring-red-200 hover:bg-red-50 dark:bg-transparent"
                     >
                       Cancel
@@ -273,6 +274,14 @@ export default function RestaurantsPage() {
             ))}
           </div>
         </div>
+      )}
+
+      {cancelling && (
+        <DiningCancelModal
+          reservation={cancelling}
+          onClose={() => setCancelling(null)}
+          onCancelled={() => markCancelled(cancelling)}
+        />
       )}
     </div>
   );

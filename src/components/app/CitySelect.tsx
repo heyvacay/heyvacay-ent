@@ -4,7 +4,13 @@ import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { cn } from './ui';
 import { Check, MapPin } from '@/components/icons';
 import { placesHotels } from '@/lib/search';
-import { matchCities, sameCity } from '@/lib/cities';
+import { MAJOR_CITIES, matchCities, sameCity } from '@/lib/cities';
+
+const regionOf = (c: string) => {
+  const [name, ...rest] = c.split(',');
+  if (rest.length) return rest.join(',').trim();
+  return MAJOR_CITIES.find(([n]) => sameCity(n, name))?.[1] ?? '';
+};
 
 interface Option {
   city: string;
@@ -33,6 +39,7 @@ export function CitySelect({
   className,
   inputClassName,
   ariaLabel,
+  suggestions = [],
 }: {
   value: string;
   onSelect: (city: string) => void;
@@ -45,6 +52,8 @@ export function CitySelect({
   className?: string;
   inputClassName?: string;
   ariaLabel?: string;
+  /** Cities to offer first (e.g. the traveler's recent trip cities) — shown on focus before typing. */
+  suggestions?: string[];
 }) {
   const listId = useId();
   const inputRef = useRef<HTMLInputElement>(null);
@@ -96,10 +105,17 @@ export function CitySelect({
     const out: Option[] = [];
     const seen = (c: string) =>
       out.some((o) => sameCity(o.city, c)) || exclude.some((x) => sameCity(x, c));
+    const q = text.trim().toLowerCase();
+    for (const c of suggestions) {
+      if (!c || seen(c)) continue;
+      if (!q || c.toLowerCase().includes(q)) {
+        out.push({ city: c.split(',')[0].trim(), region: regionOf(c) });
+      }
+    }
     for (const o of matchCities(text, 8)) if (!seen(o.city)) out.push(o);
     for (const o of remote) if (o.city && !seen(o.city)) out.push(o);
     return out.slice(0, 8);
-  }, [text, remote, exclude]);
+  }, [text, remote, exclude, suggestions]);
 
   useEffect(() => setActive(0), [text]);
 
@@ -132,7 +148,7 @@ export function CitySelect({
   };
 
   const selected = !resetOnSelect && !!value && sameCity(text, value);
-  const showList = open && text.trim().length > 0 && !selected;
+  const showList = open && !selected && (text.trim().length > 0 || options.length > 0);
 
   return (
     <div className={cn('relative', className)}>
@@ -204,6 +220,11 @@ export function CitySelect({
           role="listbox"
           className="absolute left-0 z-30 mt-1 max-h-72 w-full min-w-[15rem] overflow-auto rounded-xl border border-slate-200 bg-white py-1 shadow-lg dark:border-slate-700 dark:bg-slate-900"
         >
+          {!text.trim() && options.length > 0 && (
+            <li className="px-3 pb-1 pt-1.5 text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+              Suggested — or type any city
+            </li>
+          )}
           {options.map((o, i) => (
             <li key={`${o.city}-${o.region}`} role="option" aria-selected={i === active}>
               <button
