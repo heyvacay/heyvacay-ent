@@ -39,6 +39,7 @@ import {
   CarTaxi,
   Luggage,
   Utensils,
+  ShieldSpark,
 } from '@/components/icons';
 
 type NavItem = { href: string; label: string; icon: typeof ChartBar };
@@ -92,6 +93,7 @@ const ADMIN_NAV: NavSection[] = [
     title: 'Spend',
     items: [
       { href: '/app/reports', label: 'Analytics', icon: TrendUp },
+      { href: '/app/budget-guard', label: 'Budget Guard AI', icon: ShieldSpark },
       { href: '/app/sustainability', label: 'Sustainability', icon: Leaf },
       { href: '/app/budgets', label: 'Budgets', icon: Wallet },
       { href: '/app/expenses', label: 'Expenses', icon: Receipt },
@@ -246,6 +248,7 @@ export default function AppShell({ children }: { children: ReactNode }) {
     '/app/bookings',
     '/app/approvals',
     '/app/reports',
+    '/app/budget-guard',
     '/app/budgets',
     '/app/billing',
     '/app/people',

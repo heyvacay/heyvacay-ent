@@ -71,7 +71,7 @@ export const AUTO_POLICY_MODES: { value: AutoPolicyMode; label: string; desc: st
   {
     value: 'recommend',
     label: 'Recommend',
-    desc: 'We suggest changes on your dashboard and by email — you approve each one.',
+    desc: 'We suggest changes in Budget Guard AI and by email — you approve each one.',
   },
   {
     value: 'auto',
@@ -654,7 +654,7 @@ export function runGuard(
   const alerts = computeBudgetAlerts(s.budgets, spentFor, sent, now);
   for (const a of alerts) {
     for (const k of a.keys) sent[k] = now.toISOString();
-    s = notify(s, { kind: 'budget_alert', title: a.title, body: a.message, href: '/app/budgets', tone: a.tone }, now);
+    s = notify(s, { kind: 'budget_alert', title: a.title, body: a.message, href: '/app/budget-guard', tone: a.tone }, now);
     for (const u of adminRecipients(s, a.budget.scope === 'department' ? a.budget.refId : null)) {
       emails.push({
         template: 'budgetAlert',
@@ -717,7 +717,7 @@ export function runGuard(
     for (const r of recs.filter((x) => !prev.has(x.key))) {
       s = notify(
         s,
-        { kind: 'recommendation', title: `Recommendation: ${r.title}`, body: r.reason, href: '/app/dashboard#budget-guard', tone: 'brand' },
+        { kind: 'recommendation', title: `Recommendation: ${r.title}`, body: r.reason, href: '/app/budget-guard', tone: 'brand' },
         now
       );
       for (const u of adminRecipients(s, r.dept)) {
@@ -758,7 +758,7 @@ export function applyChange(
       kind: 'auto_policy',
       title: by === 'auto' ? `Auto policy: ${change.title}` : `${change.title} (approved by ${by})`,
       body: change.reason,
-      href: '/app/policies#auto-policies',
+      href: '/app/budget-guard#change-log',
       tone: 'brand',
     },
     now
@@ -809,7 +809,7 @@ export function undoChange(s0: AppState, logId: string, by: string, now = new Da
   };
   return notify(
     s,
-    { kind: 'auto_policy', title: `Undone: ${entry.title}`, body: `${by} restored the previous values.`, href: '/app/policies#auto-policies', tone: 'amber' },
+    { kind: 'auto_policy', title: `Undone: ${entry.title}`, body: `${by} restored the previous values.`, href: '/app/budget-guard#change-log', tone: 'amber' },
     now
   );
 }

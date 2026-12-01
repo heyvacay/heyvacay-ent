@@ -1,11 +1,11 @@
 'use client';
 
+import { CitySelect } from '@/components/app/CitySelect';
 import { MoneyInput, NumberField } from '@/components/app/MoneyInput';
 import { useMemo, useState } from 'react';
 import { useStore } from '@/lib/store';
 import { Button, Card, Input, PageHeader, Select, cn } from '@/components/app/ui';
 import { CheckoutFieldsAdmin } from '@/components/app/CheckoutFieldsAdmin';
-import { CityPicker } from '@/components/app/CityPicker';
 import { ExpensePolicySettings } from '@/components/app/expenses/ExpensePolicySettings';
 import { Plane, Shield, Check, Calendar, Users, CarTaxi, Building } from '@/components/icons';
 import { AutoPoliciesCard } from '@/components/app/AutoPolicies';
@@ -396,7 +396,7 @@ export default function PoliciesPage() {
         </div>
       )}
 
-      <AutoPoliciesCard />
+      <AutoPoliciesCard compact showOpenLink />
 
       {/* Access & visibility — who can see ALL company data */}
       <Card className="mb-6">
@@ -722,12 +722,12 @@ export default function PoliciesPage() {
               <span>per night</span>
               <span className="text-slate-400">in</span>
               <div className="w-44">
-                <CityPicker
+                <CitySelect
+                  size="sm"
+                  allowEmpty
                   value={nightly.city ?? ''}
-                  selected={!!nightly.city}
                   placeholder="any city"
-                  onText={(v) => updatePolicy(nightly.id, { city: v || undefined })}
-                  onPick={(p) => updatePolicy(nightly.id, { city: p.label })}
+                  onSelect={(c) => updatePolicy(nightly.id, { city: c || undefined })}
                 />
               </div>
               {nightly.city && (
@@ -774,12 +774,12 @@ export default function PoliciesPage() {
               <span>stars</span>
               <span className="text-slate-400">in</span>
               <div className="w-44">
-                <CityPicker
+                <CitySelect
+                  size="sm"
+                  allowEmpty
                   value={star.city ?? ''}
-                  selected={!!star.city}
                   placeholder="any city"
-                  onText={(v) => updatePolicy(star.id, { city: v || undefined })}
-                  onPick={(p) => updatePolicy(star.id, { city: p.label })}
+                  onSelect={(c) => updatePolicy(star.id, { city: c || undefined })}
                 />
               </div>
               <button

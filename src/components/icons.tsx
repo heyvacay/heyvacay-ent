@@ -195,3 +195,11 @@ export const PackageTrip = (p: IconProps) => (
     </g>
   </Base>
 );
+
+/** Budget Guard AI — a shield with a spark inside. */
+export const ShieldSpark = (p: IconProps) => (
+  <Base {...p}>
+    <path d="M12 3 5 6v5c0 4.5 3 7.5 7 9 4-1.5 7-4.5 7-9V6z" />
+    <path d="M12 8.2l.95 2.35 2.35.95-2.35.95L12 14.8l-.95-2.35-2.35-.95 2.35-.95z" />
+  </Base>
+);

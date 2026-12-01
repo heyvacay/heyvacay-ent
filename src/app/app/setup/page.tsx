@@ -205,7 +205,7 @@ export default function SetupPage() {
         )}
       </Card>
 
-      <AutoPoliciesCard compact />
+      <AutoPoliciesCard compact showOpenLink />
 
       <div className="space-y-3">
         {steps.map((s) => {

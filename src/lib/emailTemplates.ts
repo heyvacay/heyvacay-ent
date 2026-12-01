@@ -375,8 +375,8 @@ export function autoPolicyChangeEmail(d: {
     )
     .join('');
   const href = applied
-    ? `${APP_URL}/app/policies#auto-policies`
-    : `${APP_URL}/app/dashboard#budget-guard`;
+    ? `${APP_URL}/app/budget-guard#change-log`
+    : `${APP_URL}/app/budget-guard`;
   const body = `
     <p style="font-size:15px;color:#334155">Hi ${esc(d.name || 'there')}, ${
       applied

@@ -1,20 +1,13 @@
 'use client';
 
 import { MoneyInput } from './MoneyInput';
-import { useMemo, useState } from 'react';
-import Link from 'next/link';
+import { useState } from 'react';
 import { Lock as LucideLock, Undo2, Wand2, Scale, ShieldCheck, ArrowRight as LucideArrow } from 'lucide-react';
 import { useStore } from '@/lib/store';
-import { Badge, Button, Card, ProgressBar, cn } from './ui';
+import { Badge, Button, Card, cn } from './ui';
 import { Check, Sparkles } from '@/components/icons';
-import { money, pct } from '@/lib/format';
-import {
-  AUTO_POLICY_MODES,
-  describeEdit,
-  paceFor,
-  paceStatus,
-  type PaceStatus,
-} from '@/lib/autoPolicy';
+import { money } from '@/lib/format';
+import { AUTO_POLICY_MODES, describeEdit } from '@/lib/autoPolicy';
 import type { AutoPolicyChange, AutoPolicyLogEntry, AutoPolicyMode } from '@/lib/types';
 
 const MODE_BADGE: Record<AutoPolicyMode, { label: string; color: 'slate' | 'brand' | 'green' }> = {
@@ -123,7 +116,7 @@ export function ChangeEdits({ change }: { change: AutoPolicyChange }) {
   );
 }
 
-function RecommendationCard({ rec }: { rec: AutoPolicyChange }) {
+export function RecommendationCard({ rec }: { rec: AutoPolicyChange }) {
   const { approveAutoRecommendation, dismissAutoRecommendation } = useStore();
   const canManage = useCanManage();
   const Icon = KIND_ICON[rec.kind];
@@ -287,7 +280,17 @@ const LEVERS: { title: string; desc: string }[] = [
   { title: 'Approval for every trip', desc: 'Only when a department is badly over pace. Relaxed when it recovers.' },
 ];
 
-export function AutoPoliciesCard({ compact = false }: { compact?: boolean }) {
+export function AutoPoliciesCard({
+  compact = false,
+  hideRecommendations = false,
+  showOpenLink = false,
+}: {
+  compact?: boolean;
+  /** The Budget Guard AI page lists recommendations in its own section. */
+  hideRecommendations?: boolean;
+  /** Link to the Budget Guard AI page (Policies / Setup). */
+  showOpenLink?: boolean;
+}) {
   const { state, autoPolicy, setAutoPolicyMode } = useStore();
   const canManage = useCanManage();
   const companyLimit = state.budgets.find((b) => b.scope === 'company')?.limit;
@@ -312,6 +315,11 @@ export function AutoPoliciesCard({ compact = false }: { compact?: boolean }) {
             </p>
           </div>
         </div>
+        {showOpenLink && (
+          <Button href="/app/budget-guard" variant="outline" size="sm">
+            Open Budget Guard AI <LucideArrow className="h-4 w-4" />
+          </Button>
+        )}
       </div>
 
       <div className="mt-4 space-y-4">
@@ -364,7 +372,7 @@ export function AutoPoliciesCard({ compact = false }: { compact?: boolean }) {
           </div>
         )}
 
-        {recs.length > 0 && (
+        {!hideRecommendations && recs.length > 0 && (
           <div>
             <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-400">
               Waiting for approval ({recs.length})
@@ -377,134 +385,11 @@ export function AutoPoliciesCard({ compact = false }: { compact?: boolean }) {
           </div>
         )}
 
-        <div>
+        <div id="change-log" className="scroll-mt-24">
           <p className="mb-1 text-xs font-semibold uppercase tracking-wide text-slate-400">Change log</p>
           <ChangeLog limit={compact ? 3 : 5} />
         </div>
       </div>
-    </Card>
-  );
-}
-
-/* ------------------------------------------------------------------ */
-/* Dashboard: budget alerts + pending recommendations                  */
-/* ------------------------------------------------------------------ */
-
-const STATUS_STYLE: Record<Exclude<PaceStatus, 'ok'>, { dot: string; badge: 'red' | 'amber'; label: string }> = {
-  over: { dot: 'bg-red-500', badge: 'red', label: 'Over budget' },
-  off_pace: { dot: 'bg-red-400', badge: 'red', label: 'Pacing over' },
-  watch: { dot: 'bg-amber-400', badge: 'amber', label: 'Watch' },
-};
-
-export function BudgetGuardCard() {
-  const { state, autoPolicy, spentForScope } = useStore();
-  const canManage = useCanManage();
-  const now = useMemo(() => new Date(), []);
-
-  const rows = useMemo(() => {
-    return state.budgets
-      .filter((b) => (b.scope === 'company' || b.scope === 'department') && b.limit > 0 && b.period !== 'trip')
-      .map((b) => {
-        const p = paceFor(spentForScope(b.scope, b.refId), b.limit, b.period, now);
-        return { b, p, status: paceStatus(p) };
-      })
-      .filter((r) => r.status !== 'ok')
-      .sort((a, z) => z.p.ratio - a.p.ratio);
-  }, [state.budgets, spentForScope, now]);
-
-  const recs = autoPolicy.recommendations;
-  const recent = autoPolicy.log.filter((l) => !l.undoneAt).slice(0, 2);
-  const badge = MODE_BADGE[autoPolicy.mode];
-  const hasDepts = state.budgets.some((b) => b.scope === 'department' && b.limit > 0);
-
-  return (
-    <Card id="budget-guard" className="mt-6 scroll-mt-24">
-      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h2 className="flex items-center gap-2 font-display text-lg font-bold text-slate-900">
-            Budget guard <Badge color={badge.color}>Auto policies: {badge.label}</Badge>
-          </h2>
-          <p className="text-sm text-slate-400">
-            Alerts when a department nears or outpaces its budget — and what auto policies are doing about it.
-          </p>
-        </div>
-        <Button href="/app/policies#auto-policies" variant="ghost" size="sm">
-          Settings &amp; change log
-        </Button>
-      </div>
-
-      {!hasDepts ? (
-        <p className="rounded-xl border border-dashed border-slate-200 bg-slate-50 px-4 py-6 text-center text-sm text-slate-500">
-          Set department budgets on the <Link href="/app/budgets" className="font-semibold text-brand-dark hover:underline">Budgets</Link> page to get spend alerts.
-        </p>
-      ) : rows.length === 0 ? (
-        <div className="flex items-center gap-3 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">
-          <Check className="h-4 w-4 shrink-0" /> Every department is on track for its budget.
-        </div>
-      ) : (
-        <ul className="space-y-3">
-          {rows.map(({ b, p, status }) => {
-            const st = STATUS_STYLE[status as Exclude<PaceStatus, 'ok'>];
-            return (
-              <li key={b.id} className="rounded-xl border border-slate-200 p-3.5">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="flex items-center gap-2 font-medium text-slate-800">
-                    <span className={cn('h-2 w-2 rounded-full', st.dot)} />
-                    {b.label}
-                    <Badge color={st.badge}>{st.label}</Badge>
-                  </span>
-                  <span className="text-sm tabular-nums text-slate-500">
-                    {money(p.spent)} <span className="text-slate-300">/ {money(p.limit)}</span>
-                  </span>
-                </div>
-                <div className="mt-2">
-                  <ProgressBar value={p.spent} max={p.limit} tone={status === 'watch' ? 'amber' : 'red'} />
-                </div>
-                <p className="mt-1.5 text-xs text-slate-500">
-                  {pct(p.used)} used with {pct(p.elapsed)} of the {b.period === 'year' ? 'year' : b.period} gone · on pace for{' '}
-                  <b className="text-slate-700">{money(p.projected)}</b> ({pct(p.ratio)} of budget)
-                </p>
-              </li>
-            );
-          })}
-        </ul>
-      )}
-
-      {recs.length > 0 && (
-        <div className="mt-5">
-          <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-400">
-            Recommended by auto policies
-          </p>
-          <div className="space-y-3">
-            {recs.map((r) => (
-              <RecommendationCard key={r.id} rec={r} />
-            ))}
-          </div>
-        </div>
-      )}
-
-      {autoPolicy.mode === 'off' && rows.some((r) => r.status !== 'watch') && canManage && (
-        <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-brand/30 bg-brand/5 p-3.5 text-sm text-slate-600">
-          <span>Turn on auto policies and HeyVacay will rebalance budgets and tighten rules for you.</span>
-          <Button size="sm" href="/app/policies#auto-policies">
-            Turn on
-          </Button>
-        </div>
-      )}
-
-      {recent.length > 0 && (
-        <div className="mt-5 border-t border-slate-100 pt-4">
-          <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-400">Recent auto changes</p>
-          <ul className="space-y-2">
-            {recent.map((l) => (
-              <li key={l.id} className="flex items-center justify-between gap-3 text-sm">
-                <span className="min-w-0 truncate text-slate-700">{l.title}</span>
-                <span className="shrink-0 text-xs text-slate-400">{dateOf(l.appliedAt)}</span>
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
     </Card>
   );
 }

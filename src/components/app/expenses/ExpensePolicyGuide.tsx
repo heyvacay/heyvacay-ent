@@ -1,5 +1,6 @@
 'use client';
 
+import { CitySelect } from '@/components/app/CitySelect';
 import { useState } from 'react';
 import Link from 'next/link';
 import { useStore } from '@/lib/store';
@@ -31,17 +32,7 @@ export function ExpensePolicyGuide({ onClose }: { onClose: () => void }) {
     <Modal onClose={onClose} title="Expense policy" size="lg">
       <div className="grid gap-3 sm:grid-cols-[1fr_120px]">
         <Field label="City">
-          <Input
-            list="hv-guide-cities"
-            value={city}
-            onChange={(e) => setCity(e.target.value)}
-            placeholder="e.g. New York"
-          />
-          <datalist id="hv-guide-cities">
-            {[...s.cityRules.map((r) => r.city), ...s.highCostCities].map((c) => (
-              <option key={c} value={c} />
-            ))}
-          </datalist>
+          <CitySelect allowEmpty value={city} onSelect={setCity} placeholder="e.g. New York" />
         </Field>
         <Field label="Days">
           <Input type="number" value={days} onChange={(e) => setDays(e.target.value)} />

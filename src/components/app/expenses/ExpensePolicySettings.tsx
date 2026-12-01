@@ -1,5 +1,6 @@
 'use client';
 
+import { CitySelect } from '@/components/app/CitySelect';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { MessageSquareText } from 'lucide-react';
 import { useStore } from '@/lib/store';
@@ -256,8 +257,6 @@ export function ExpensePolicySettings() {
   const setCityRule = (id: string, p: Partial<ExpenseCityRule>, summary: string) =>
     commit({ cityRules: s.cityRules.map((r) => (r.id === id ? { ...r, ...p } : r)) }, summary);
 
-  const [newCity, setNewCity] = useState('');
-  const [newHigh, setNewHigh] = useState('');
 
   // Live examples of what the auto-approval rules do right now.
   const examples = useMemo(() => {
@@ -605,23 +604,17 @@ export function ExpensePolicySettings() {
                   </button>
                 </span>
               ))}
-              <form
-                className="inline-flex"
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  const c = newHigh.trim();
-                  if (!c || s.highCostCities.some((x) => x.toLowerCase() === c.toLowerCase())) return;
-                  commit({ highCostCities: [...s.highCostCities, c] }, `add ${c} as high-cost`);
-                  setNewHigh('');
-                }}
-              >
-                <input
-                  value={newHigh}
-                  onChange={(e) => setNewHigh(e.target.value)}
-                  placeholder="+ Add city"
-                  className="w-28 rounded-full border border-dashed border-slate-300 bg-white px-3 py-1 text-xs outline-none focus:border-brand"
-                />
-              </form>
+              <CitySelect
+                size="sm"
+                resetOnSelect
+                value=""
+                exclude={s.highCostCities}
+                placeholder="Add city"
+                ariaLabel="Add a high-cost city"
+                className="w-44"
+                inputClassName="rounded-full border-dashed py-1 text-xs"
+                onSelect={(c) => commit({ highCostCities: [...s.highCostCities, c] }, `add ${c} as high-cost`)}
+              />
             </div>
           </div>
 
@@ -714,26 +707,20 @@ export function ExpensePolicySettings() {
                 </div>
               );
             })}
-            <form
-              className="flex gap-2"
-              onSubmit={(e) => {
-                e.preventDefault();
-                const c = newCity.trim();
-                if (!c) return;
-                commit({ cityRules: [...s.cityRules, { id: uid('ecr'), city: c }] }, `add ${c} city rule`);
-                setNewCity('');
-              }}
-            >
-              <input
-                value={newCity}
-                onChange={(e) => setNewCity(e.target.value)}
-                placeholder="City, e.g. London"
-                className="w-full max-w-xs rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm outline-none focus:border-brand focus:ring-2 focus:ring-brand/20"
+            <div className="flex flex-wrap items-center gap-2">
+              <CitySelect
+                resetOnSelect
+                value=""
+                exclude={s.cityRules.map((r) => r.city)}
+                placeholder="Add a city rule — start typing, e.g. London"
+                ariaLabel="Add a special city rule"
+                className="w-full max-w-sm"
+                onSelect={(c) =>
+                  commit({ cityRules: [...s.cityRules, { id: uid('ecr'), city: c }] }, `add ${c} city rule`)
+                }
               />
-              <Button type="submit" variant="outline" size="sm" disabled={!newCity.trim()}>
-                + Add city rule
-              </Button>
-            </form>
+              <span className="text-xs text-slate-400">Pick a city from the list to add its rule.</span>
+            </div>
           </div>
         </Panel>
 
