@@ -98,12 +98,23 @@ export function commitRealLogin(account: AuthAccount, companyName?: string): voi
   const key = id ? `hv_ent_acct_${id}` : 'hv_ent_demo_v2';
   try {
     const raw = localStorage.getItem(key);
-    const parsed = raw ? (JSON.parse(raw) as { state?: Record<string, unknown> }) : null;
-    const baseState = parsed?.state ?? {};
-    localStorage.setItem(
-      key,
-      JSON.stringify({ state: { ...baseState, activeUserId: account.userId }, role: account.role }),
-    );
+    const parsed = raw
+      ? (JSON.parse(raw) as { state?: Record<string, unknown> & { company?: { id?: string } }; role?: string })
+      : null;
+    // Only update a COMPLETE cached copy of THIS company's workspace. Never
+    // write a partial stub — the store would fill its gaps from demo data.
+    if (parsed?.state?.company && (!id || parsed.state.company.id === id)) {
+      localStorage.setItem(
+        key,
+        JSON.stringify({ ...parsed, state: { ...parsed.state, activeUserId: account.userId }, role: account.role }),
+      );
+    } else {
+      if (raw) localStorage.removeItem(key);
+      localStorage.setItem(
+        'hv_ent_login_user',
+        JSON.stringify({ companyId: id || null, userId: account.userId, role: account.role }),
+      );
+    }
     if (id) {
       const domain = account.email.includes('@') ? account.email.split('@')[1] : '';
       localStorage.setItem(

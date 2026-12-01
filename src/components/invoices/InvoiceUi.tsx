@@ -130,7 +130,7 @@ export function Modal({
 
   return (
     <div
-      className="fixed inset-0 z-[70] flex items-start justify-center overflow-y-auto bg-slate-900/50 p-3 backdrop-blur-[2px] sm:p-6"
+      className="fixed inset-0 z-[70] flex items-center justify-center overflow-hidden bg-slate-900/50 p-3 backdrop-blur-[2px] sm:p-6"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -139,11 +139,13 @@ export function Modal({
     >
       <div
         className={cn(
-          'relative my-4 w-full overflow-hidden rounded-2xl border border-slate-200 bg-white text-slate-900 shadow-2xl sm:my-8',
+          // Header and footer stay put; only the body scrolls, so the action
+          // buttons are always on screen (no cropped footer on laptop screens).
+          'relative my-auto flex max-h-[calc(100dvh-1.5rem)] w-full flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white text-slate-900 shadow-2xl sm:max-h-[calc(100dvh-3rem)]',
           width
         )}
       >
-        <div className="flex items-start gap-3 border-b border-slate-200 px-5 py-4 sm:px-6">
+        <div className="flex shrink-0 items-start gap-3 border-b border-slate-200 px-5 py-4 sm:px-6">
           {icon && (
             <span className={cn('grid h-10 w-10 shrink-0 place-items-center rounded-xl', toneCls)}>{icon}</span>
           )}
@@ -161,9 +163,9 @@ export function Modal({
             </svg>
           </button>
         </div>
-        <div className="px-5 py-5 sm:px-6">{children}</div>
+        <div className="min-h-0 min-w-0 flex-1 overflow-y-auto px-4 py-5 sm:px-6">{children}</div>
         {footer && (
-          <div className="flex flex-wrap items-center justify-end gap-2 border-t border-slate-200 bg-slate-50 px-5 py-3 sm:px-6">
+          <div className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-slate-200 bg-slate-50 px-5 py-3 sm:px-6">
             {footer}
           </div>
         )}
@@ -278,7 +280,7 @@ export function ProofPreview({
   const kb = Math.max(1, Math.round(proof.size / 1024));
 
   return (
-    <div className="flex items-center gap-3 rounded-xl border border-slate-200 bg-white p-2.5">
+    <div className="flex min-w-0 flex-wrap items-center gap-3 rounded-xl border border-slate-200 bg-white p-2.5">
       <button
         type="button"
         onClick={open}
@@ -297,7 +299,7 @@ export function ProofPreview({
           </span>
         )}
       </button>
-      <div className="min-w-0 flex-1">
+      <div className="min-w-[9rem] flex-1">
         <p className="truncate text-sm font-medium text-slate-800">{proof.name}</p>
         <p className="text-xs text-slate-400">
           {failed ? 'File unavailable' : `${isImage ? 'Image' : 'PDF'} · ${kb} KB`}
@@ -366,7 +368,7 @@ export function InvoiceSheet({ v }: { v: InvoiceView }) {
       </div>
       <div className="h-[3px] bg-[#10c3d4]" />
 
-      <div className="grid gap-5 px-6 pt-5 sm:grid-cols-[1fr_1fr_13.5rem]">
+      <div className="grid gap-5 px-6 pt-5 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_13.5rem]">
         <div className="text-xs leading-relaxed text-[#475569]">
           <p className="text-[10px] font-bold uppercase tracking-[0.16em] text-[#94a3b8]">From</p>
           <p className="mt-1 text-sm font-bold text-[#0f172a]">{REMIT.entity}</p>

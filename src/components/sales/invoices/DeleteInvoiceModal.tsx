@@ -77,7 +77,7 @@ export function DeleteInvoiceModal({
         </p>
       )}
       <p className="mb-2 text-sm font-medium text-slate-700">Why is it being deleted?</p>
-      <div className="grid gap-2 sm:grid-cols-2">
+      <div className="grid gap-2 sm:grid-cols-2 [&>*]:min-w-0">
         {DELETE_REASONS.map((r) => (
           <button
             key={r.code}

@@ -163,7 +163,7 @@ export function InvoiceComposer({
         </>
       }
     >
-      <div className="grid gap-3 sm:grid-cols-2">
+      <div className="grid gap-3 sm:grid-cols-2 [&>*]:min-w-0">
         <Field label="Bill to">
           <Input value={billName} onChange={(e) => setBillName(e.target.value)} placeholder="Company legal name" />
         </Field>
@@ -199,7 +199,7 @@ export function InvoiceComposer({
           {items.map((l) => (
             <div
               key={l.id}
-              className="grid grid-cols-[1fr_auto] gap-2 rounded-xl border border-slate-200 p-2.5 sm:grid-cols-[12.5rem_1fr_4rem_6.5rem_5.5rem_auto] sm:items-center"
+              className="grid grid-cols-[minmax(0,1fr)_auto] gap-2 rounded-xl border border-slate-200 p-2.5 sm:grid-cols-[12.5rem_1fr_4rem_6.5rem_5.5rem_auto] sm:items-center"
             >
               <Select
                 value={l.category}
@@ -254,7 +254,7 @@ export function InvoiceComposer({
         </button>
       </div>
 
-      <div className="mt-5 grid gap-4 sm:grid-cols-[1fr_15rem]">
+      <div className="mt-5 grid grid-cols-[minmax(0,1fr)] gap-4 sm:grid-cols-[minmax(0,1fr)_15rem]">
         <Field label="Notes (optional, printed on the invoice)">
           <TextArea
             rows={3}

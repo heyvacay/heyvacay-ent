@@ -13,6 +13,8 @@ import {
   type SharedInvoice,
 } from '@/lib/sharedInvoices';
 import { buildDemoInvoices, DEMO_INVOICE_COMPANIES } from '@/lib/invoiceSeed';
+import { authorizeCompany } from '@/lib/auth/tenant.server';
+import { getSession } from '@/lib/auth/session.server';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -85,6 +87,9 @@ export async function GET(req: Request) {
     .filter(Boolean)
     .slice(0, 60);
 
+  const denied = await authorizeCompany(many.length ? many : companyId);
+  if (denied) return denied;
+
   try {
     if (companyId && proofId) {
       const proof = await loadCollectionItem<{ id: string; dataUrl: string }>(
@@ -131,6 +136,14 @@ export async function POST(req: Request) {
   };
   if (!companyId || !invoiceId || !op?.type) {
     return NextResponse.json({ error: 'companyId, invoiceId and op are required.' }, { status: 400 });
+  }
+  const denied = await authorizeCompany(companyId);
+  if (denied) return denied;
+  // A signed-in CUSTOMER can never act as HeyVacay (e.g. confirm their own
+  // payment or delete an invoice), whatever the request claims.
+  const session = await getSession();
+  if (session && actor.side === 'heyvacay') {
+    return NextResponse.json({ error: 'Not allowed.' }, { status: 403 });
   }
   if (actor.side === 'customer' && !CUSTOMER_OPS.has(op.type)) {
     return NextResponse.json({ error: 'Not allowed.' }, { status: 403 });

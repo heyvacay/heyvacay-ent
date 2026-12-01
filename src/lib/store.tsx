@@ -65,6 +65,7 @@ import { sendEmail } from './email';
 import { type DunningState } from './dunning';
 import { useInvoiceDunning } from './invoiceSync';
 import { fetchWorkspace, pushWorkspace } from './workspaceSync';
+import { belongsTo, isDemoCompany, stripDemoRecords } from './tenantGuard';
 import {
   approveRecommendation,
   autoPolicyOf,
@@ -109,19 +110,41 @@ function mergeLoaded(s: AppState): AppState {
   // Real companies never inherit demo records.
   const expenseBackfill = !s.expenseSettings && s.company?.id === SEED.company.id;
   const savedExpenseIds = new Set((s.expenses ?? []).map((e) => e.id));
-  return {
-    ...SEED,
+  // Only the demo company may fall back to the seeded demo records. A real
+  // company's missing slices default to EMPTY — never to Northwind's data.
+  const demo = isDemoCompany(s.company?.id);
+  const owner = SEED.users.find((u) => u.id === 'u_admin') ?? SEED.users[0];
+  const base: AppState = demo
+    ? SEED
+    : {
+        ...SEED,
+        users: owner ? [owner] : [],
+        bookings: [],
+        expenses: [],
+        points: [],
+        budgets: [],
+        tripPlans: [],
+        policyChangeRequests: [],
+        expensePreApprovals: [],
+        expenseDrafts: [],
+        history: [],
+        notifications: [],
+        autoPolicy: undefined,
+        budgetAlertsSent: {},
+      };
+  return stripDemoRecords({
+    ...base,
     ...s,
     expenses: expenseBackfill
       ? [...SEED.expenses.filter((e) => !savedExpenseIds.has(e.id)), ...(s.expenses ?? [])]
-      : s.expenses ?? SEED.expenses,
+      : s.expenses ?? base.expenses,
     expenseSettings: s.expenseSettings ?? (expenseBackfill ? SEED.expenseSettings : undefined),
     expensePreApprovals: s.expensePreApprovals ?? (expenseBackfill ? SEED.expensePreApprovals : []),
     expenseDrafts: s.expenseDrafts ?? [],
     integrations,
     billing: s.billing ?? SEED.billing,
     accountingMap: s.accountingMap ?? SEED.accountingMap,
-    history: s.history ?? SEED.history,
+    history: s.history ?? base.history,
     // Seeded auto-policy demo content belongs to the demo company only.
     autoPolicy: s.autoPolicy ?? (s.company?.id === SEED.company.id ? SEED.autoPolicy : undefined),
     company: {
@@ -139,7 +162,7 @@ function mergeLoaded(s: AppState): AppState {
         },
       },
     },
-  };
+  });
 }
 
 /**
@@ -154,6 +177,9 @@ function mergeLoaded(s: AppState): AppState {
  * up on. Nothing here hard-deletes, so this can't resurrect a removed record.
  */
 function reconcileRemote(local: AppState, remote: AppState): AppState {
+  // Never carry records across companies: if what's on screen isn't this
+  // company's workspace, the server copy wins outright.
+  if (!remote.company?.id || !belongsTo(local, remote.company.id)) return stripDemoRecords(remote);
   const keepLocalOnly = <T extends { id: string }>(
     remoteArr: T[] | undefined,
     localArr: T[] | undefined,
@@ -166,7 +192,7 @@ function reconcileRemote(local: AppState, remote: AppState): AppState {
     // Prepend local-only (most-recently created) so new trips stay at the top.
     return localOnly.length ? [...localOnly, ...r] : r;
   };
-  return preserveConfig(local, {
+  return stripDemoRecords(preserveConfig(local, {
     ...remote,
     bookings: keepLocalOnly(remote.bookings, local.bookings) ?? remote.bookings,
     expenses: keepLocalOnly(remote.expenses, local.expenses) ?? remote.expenses,
@@ -175,7 +201,7 @@ function reconcileRemote(local: AppState, remote: AppState): AppState {
     tripPlans: keepLocalOnly(remote.tripPlans, local.tripPlans),
     expensePreApprovals: keepLocalOnly(remote.expensePreApprovals, local.expensePreApprovals),
     expenseDrafts: keepLocalOnly(remote.expenseDrafts, local.expenseDrafts),
-  });
+  }));
 }
 
 /**
@@ -216,6 +242,36 @@ function preserveConfig(local: AppState, next: AppState): AppState {
         ? local.departmentApprovalModes
         : next.departmentApprovalModes,
   };
+}
+
+/**
+ * After a real login we only know the signed-in user's id; their workspace may
+ * still be loading from the server. The hint is applied (and cleared) as soon as
+ * that user exists in the loaded workspace of the SAME company.
+ */
+const LOGIN_HINT_KEY = 'hv_ent_login_user';
+function readLoginHint(): { companyId?: string | null; userId?: string; role?: Role } | null {
+  try {
+    const raw = localStorage.getItem(LOGIN_HINT_KEY);
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
+function loginHintRole(companyId: string | null): Role | undefined {
+  const h = readLoginHint();
+  return h && (h.companyId ?? null) === companyId ? h.role : undefined;
+}
+function applyLoginHint(s: AppState, companyId: string | null): AppState {
+  const h = readLoginHint();
+  if (!h?.userId || (h.companyId ?? null) !== companyId) return s;
+  if (!s.users.some((u) => u.id === h.userId)) return s;
+  try {
+    localStorage.removeItem(LOGIN_HINT_KEY);
+  } catch {
+    /* ignore */
+  }
+  return s.activeUserId === h.userId ? s : { ...s, activeUserId: h.userId };
 }
 
 /** The demo/experience mode. 'demo' = the rich seeded workspace; 'fresh' = a
@@ -594,6 +650,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     domain: string;
   } | null>(null);
   const [repViewing, setRepViewing] = useState(false);
+  // Don't load ANY workspace until we know which account is active — loading
+  // first would briefly render the default (demo) workspace, which showed
+  // another company's data and flashed the setup wizard on every page load.
+  const [accountRead, setAccountRead] = useState(false);
 
   // The storage key that's currently loaded into `state`, so the persist
   // effect never writes one account's data under another's key mid-switch.
@@ -622,6 +682,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       } catch {
         setRepViewing(false);
       }
+      setAccountRead(true);
     };
     read();
     window.addEventListener('hv-account-change', read);
@@ -638,14 +699,21 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   // maps to its own localStorage key (acctKey); the default login uses the
   // experience-aware base (demo seed, or a fresh empty company).
   useEffect(() => {
+    if (!accountRead) return;
     const key = acctKey(activeAccount?.id);
     const switching = loadedKeyRef.current !== key;
     const base = () =>
       activeAccount?.id ? seedAccount(activeAccount) : defaultBase();
     try {
       const raw = localStorage.getItem(key);
-      if (raw) {
-        const parsed = JSON.parse(raw) as { state?: AppState; role?: Role; rev?: number };
+      let parsed = raw ? (JSON.parse(raw) as { state?: AppState; role?: Role; rev?: number }) : null;
+      // A cached copy under this account's key that belongs to a DIFFERENT
+      // company (or is a partial stub) is never shown — discard it.
+      if (parsed?.state && activeAccount?.id && !belongsTo(parsed.state, activeAccount.id)) {
+        localStorage.removeItem(key);
+        parsed = null;
+      }
+      if (parsed) {
         const nextState = parsed.state ? mergeLoaded(parsed.state) : base();
         if (switching) {
           // New account → load it wholesale and adopt its revision.
@@ -675,8 +743,12 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       }
     }
     loadedKeyRef.current = key;
+    // A real login points us at a user for this account (see commitRealLogin).
+    const hintRole = loginHintRole(activeAccount?.id ?? null);
+    if (hintRole) setRole(hintRole);
+    setState((s) => applyLoginHint(s, activeAccount?.id ?? null));
     if (switching) setHydrated(true);
-  }, [activeAccount]);
+  }, [activeAccount, accountRead]);
 
   // Multi-device sync: for a real company (has an id), the server workspace is
   // the source of truth. After the fast local load above, fetch the shared
@@ -690,12 +762,12 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     (async () => {
       const remote = await fetchWorkspace(id);
       if (!live || loadedKeyRef.current !== key) return; // account switched meanwhile
-      if (remote?.state) {
+      if (remote?.state && belongsTo(remote.state, id)) {
         const base = mergeLoaded(remote.state);
         setState((cur) => {
           // Adopt remote, but keep local-only records (e.g. a just-created
           // pending-approval trip) the stale remote hasn't caught up on.
-          const merged = reconcileRemote(cur, base);
+          const merged = applyLoginHint(reconcileRemote(cur, base), id);
           return JSON.stringify(cur) !== JSON.stringify(merged) ? merged : cur;
         });
         if (remote.role) setRole((r) => (r !== remote.role ? remote.role : r));
@@ -727,7 +799,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       if (pushTimerRef.current) clearTimeout(pushTimerRef.current);
       pushTimerRef.current = setTimeout(() => {
         // Guard again at fire time: don't write one account under another.
-        if (loadedKeyRef.current === key) void pushWorkspace(id, state, role);
+        if (loadedKeyRef.current === key && belongsTo(state, id)) void pushWorkspace(id, stripDemoRecords(state), role);
       }, 1200);
     }
   }, [state, role, hydrated, activeAccount]);

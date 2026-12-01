@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { loadCollection, saveCollection } from '@/lib/workspaceStore.server';
 import type { TravelEvent } from '@/lib/events';
+import { authorizeCompany } from '@/lib/auth/tenant.server';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -17,6 +18,8 @@ export async function GET(req: Request) {
   if (!companyId) {
     return NextResponse.json({ error: 'companyId is required.' }, { status: 400 });
   }
+  const denied = await authorizeCompany(companyId);
+  if (denied) return denied;
   try {
     const events = await loadCollection<TravelEvent>(companyId, 'event');
     return NextResponse.json({ events });
@@ -36,6 +39,8 @@ export async function POST(req: Request) {
   if (!companyId || !Array.isArray(body.events)) {
     return NextResponse.json({ error: 'companyId and events are required.' }, { status: 400 });
   }
+  const denied = await authorizeCompany(companyId);
+  if (denied) return denied;
   try {
     await saveCollection(companyId, 'event', body.events);
     return NextResponse.json({ ok: true });

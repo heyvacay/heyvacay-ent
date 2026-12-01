@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { loadCollection, saveCollection } from '@/lib/workspaceStore.server';
 import type { DiningReservation } from '@/lib/diningReservations';
+import { authorizeCompany } from '@/lib/auth/tenant.server';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -22,6 +23,8 @@ export async function GET(req: Request) {
   if (!companyId) {
     return NextResponse.json({ error: 'companyId is required.' }, { status: 400 });
   }
+  const denied = await authorizeCompany(companyId);
+  if (denied) return denied;
   try {
     const reservations = await loadCollection<DiningReservation>(companyId, PREFIX);
     return NextResponse.json({ reservations });
@@ -42,6 +45,8 @@ export async function POST(req: Request) {
   if (!companyId || !r || typeof r.id !== 'string' || !r.id) {
     return NextResponse.json({ error: 'companyId and reservation are required.' }, { status: 400 });
   }
+  const denied = await authorizeCompany(companyId);
+  if (denied) return denied;
   try {
     const existing = await loadCollection<DiningReservation>(companyId, PREFIX);
     const next = [r, ...existing.filter((x) => x.id !== r.id)];
@@ -59,6 +64,8 @@ export async function DELETE(req: Request) {
   if (!companyId || !id) {
     return NextResponse.json({ error: 'companyId and id are required.' }, { status: 400 });
   }
+  const denied = await authorizeCompany(companyId);
+  if (denied) return denied;
   try {
     const existing = await loadCollection<DiningReservation>(companyId, PREFIX);
     await saveCollection(

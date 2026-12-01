@@ -113,12 +113,23 @@ export default function SignInPage() {
   const commitLogin = (userId: string, roleValue: string) => {
     try {
       const raw = localStorage.getItem(target.key);
-      const parsed = raw ? (JSON.parse(raw) as { state?: Record<string, unknown>; role?: string }) : null;
-      const baseState = parsed?.state ?? {};
-      localStorage.setItem(
-        target.key,
-        JSON.stringify({ state: { ...baseState, activeUserId: userId }, role: roleValue })
-      );
+      const parsed = raw
+        ? (JSON.parse(raw) as { state?: Record<string, unknown> & { company?: { id?: string } }; role?: string })
+        : null;
+      // Only touch a COMPLETE cached workspace that belongs to this account;
+      // otherwise hand the store a login hint and let it load the real data
+      // (writing a partial stub here is what let demo data fill the gaps).
+      if (parsed?.state?.company && (!target.id || parsed.state.company.id === target.id)) {
+        localStorage.setItem(
+          target.key,
+          JSON.stringify({ ...parsed, state: { ...parsed.state, activeUserId: userId }, role: roleValue })
+        );
+      } else {
+        localStorage.setItem(
+          'hv_ent_login_user',
+          JSON.stringify({ companyId: target.id ?? null, userId, role: roleValue })
+        );
+      }
       if (target.id) {
         localStorage.setItem(
           'hv_ent_active_account',

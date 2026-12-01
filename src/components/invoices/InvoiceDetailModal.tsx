@@ -37,7 +37,7 @@ export function ReportCard({
         ? 'border-red-200 bg-red-50'
         : 'border-slate-200 bg-slate-50';
   return (
-    <div className={cn('rounded-xl border p-3', tone)}>
+    <div className={cn('min-w-0 rounded-xl border p-3', tone)}>
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <p className="text-sm font-semibold text-slate-800">
           {report.status === 'pending'
@@ -50,7 +50,7 @@ export function ReportCard({
         </p>
         <p className="text-xs text-slate-400">{stampLabel(report.reportedAt)}</p>
       </div>
-      <dl className="mt-2 grid grid-cols-2 gap-x-4 gap-y-1 text-xs">
+      <dl className="mt-2 grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] gap-x-4 gap-y-1 text-xs [&_dd]:break-words">
         <div>
           <dt className="text-slate-400">Amount sent</dt>
           <dd className="font-semibold tabular-nums text-slate-800">{money2(report.amount)}</dd>
@@ -63,7 +63,7 @@ export function ReportCard({
         </div>
         <div className="col-span-2">
           <dt className="text-slate-400">Memo / reference</dt>
-          <dd className="font-mono text-[13px] font-semibold text-slate-800">{report.memo}</dd>
+          <dd className="break-all font-mono text-[13px] font-semibold text-slate-800">{report.memo}</dd>
         </div>
         <div className="col-span-2">
           <dt className="text-slate-400">Reported by</dt>
@@ -74,7 +74,7 @@ export function ReportCard({
         </div>
       </dl>
       {report.note && (
-        <p className="mt-2 rounded-lg bg-white/70 px-2.5 py-1.5 text-xs italic text-slate-600 dark:bg-white/5">
+        <p className="mt-2 break-words rounded-lg bg-white/70 px-2.5 py-1.5 text-xs italic text-slate-600 dark:bg-white/5">
           “{report.note}”
         </p>
       )}
@@ -141,7 +141,7 @@ export function InvoiceDetailModal({
       }
     >
       {banner}
-      <div className="grid gap-5 lg:grid-cols-[1fr_20rem]">
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-5 lg:grid-cols-[minmax(0,1fr)_20rem]">
         <InvoiceSheet v={view} />
         <aside className="space-y-4">
           {view.overdue && (

@@ -9,6 +9,7 @@
  */
 
 import { SEED } from './seed';
+import { belongsTo, stripDemoRecords } from './tenantGuard';
 import { todayISO } from './format';
 import { pushWorkspace, type SyncRole } from './workspaceSync';
 import type { AppState, Billing, KycStatus, Role } from './types';
@@ -20,7 +21,9 @@ export function readAccountState(companyId: string): AppState | null {
     const raw = localStorage.getItem(acctKey(companyId));
     if (!raw) return null;
     const parsed = JSON.parse(raw) as { state?: AppState };
-    return parsed.state ?? null;
+    // Only ever hand back this company's own workspace, without demo records.
+    if (!parsed.state || !belongsTo(parsed.state, companyId)) return null;
+    return stripDemoRecords(parsed.state);
   } catch {
     return null;
   }
@@ -48,7 +51,9 @@ export function ensureAccount(
 ): AppState {
   const existing = readAccountState(companyId);
   if (existing) return existing;
-  const seeded: AppState = {
+  // A brand-new company gets the seed's STRUCTURE (default policies, settings)
+  // but none of the demo company's people, trips, budgets or history.
+  const seeded: AppState = stripDemoRecords({
     ...SEED,
     company: {
       ...SEED.company,
@@ -59,7 +64,16 @@ export function ensureAccount(
     bookings: [],
     expenses: [],
     points: [],
-  };
+    budgets: [],
+    tripPlans: [],
+    policyChangeRequests: [],
+    expensePreApprovals: [],
+    expenseDrafts: [],
+    history: [],
+    notifications: [],
+    autoPolicy: undefined,
+    budgetAlertsSent: {},
+  });
   writeAccountState(companyId, seeded);
   return seeded;
 }

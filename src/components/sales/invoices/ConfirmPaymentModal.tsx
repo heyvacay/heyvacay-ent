@@ -99,30 +99,32 @@ export function ConfirmPaymentModal({
         </>
       }
     >
-      <div className="grid gap-5 md:grid-cols-[1fr_16rem]">
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-5 md:grid-cols-[minmax(0,1fr)_16rem]">
         <div className="space-y-4">
           {report ? (
             <ReportCard companyId={companyId} report={report} audience="heyvacay" />
           ) : (
             <p className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-sm text-slate-500">
-              No payment report from the customer — recording a payment received directly (e.g. a
+              No payment report from the customer — recording a payment received directly (e.g.
               an ACH deposit that arrived without a heads-up).
             </p>
           )}
-          <div className="grid gap-3 sm:grid-cols-3">
+          <div className="grid gap-3 sm:grid-cols-2 [&>*]:min-w-0">
             <Field label="Date received">
               <Input type="date" value={date} max={todayISO()} onChange={(e) => setDate(e.target.value)} />
             </Field>
             <Field label="Time received">
               <Input type="time" value={time} onChange={(e) => setTime(e.target.value)} />
             </Field>
-            <Field label="Exact amount (USD)">
-              <MoneyInput
-                decimals
-                value={amount === '' ? '' : Number(amount)}
-                onValueChange={(n) => setAmount(n === undefined ? '' : String(n))}
-              />
-            </Field>
+            <div className="sm:col-span-2">
+              <Field label="Exact amount received (USD)">
+                <MoneyInput
+                  decimals
+                  value={amount === '' ? '' : Number(amount)}
+                  onValueChange={(n) => setAmount(n === undefined ? '' : String(n))}
+                />
+              </Field>
+            </div>
           </div>
           {differsFromReport && (
             <p className="-mt-2 text-xs text-amber-600">

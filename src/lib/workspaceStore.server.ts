@@ -19,6 +19,7 @@ import 'server-only';
  */
 
 import { WORKSPACE_TABLE, AWS_REGION } from '@/lib/config.server';
+import { isDemoCompany, stripDemoRecords } from './tenantGuard';
 import type {
   AppState,
   Booking,
@@ -264,11 +265,21 @@ export async function loadWorkspace(companyId: string): Promise<WorkspaceData | 
   if (!companyId) return null;
   try {
     const rows = await queryAll(companyId);
-    return fromRows(rows);
+    return cleanLoaded(companyId, fromRows(rows));
   } catch (err) {
     console.error('[workspace] load failed:', (err as Error)?.message);
-    return fromRows([...memCompany(companyId).values()]);
+    return cleanLoaded(companyId, fromRows([...memCompany(companyId).values()]));
   }
+}
+
+/** A loaded workspace is always this company's, with no demo records in it. */
+function cleanLoaded(companyId: string, data: WorkspaceData | null): WorkspaceData | null {
+  if (!data?.state) return data;
+  if (data.state.company?.id && data.state.company.id !== companyId) {
+    console.error('[workspace] refusing to return a workspace stamped for another company', companyId);
+    return null;
+  }
+  return { ...data, state: stripDemoRecords(data.state) };
 }
 
 function chunk<T>(arr: T[], n: number): T[][] {
@@ -381,7 +392,18 @@ export async function saveWorkspace(
   data: WorkspaceData
 ): Promise<void> {
   if (!companyId) return;
-  await writeScoped(companyId, toRows(companyId, data), MAIN_PREFIXES);
+  // Tenant isolation: a workspace is only ever saved under its own company,
+  // and a real company can never store the demo company's records.
+  const stamped = data.state?.company?.id;
+  if (stamped && stamped !== companyId) {
+    throw new Error('Workspace belongs to a different company.');
+  }
+  if (isDemoCompany(companyId)) {
+    // The demo workspace is local-only; never persist it server-side.
+    return;
+  }
+  const clean = { ...data, state: stripDemoRecords(data.state) };
+  await writeScoped(companyId, toRows(companyId, clean), MAIN_PREFIXES);
 }
 
 /* ------------------------------------------------------------------ */

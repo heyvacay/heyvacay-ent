@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { loadWorkspace, saveWorkspace } from '@/lib/workspaceStore.server';
 import type { AppState } from '@/lib/types';
+import { authorizeCompany } from '@/lib/auth/tenant.server';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -17,6 +18,8 @@ export async function GET(req: Request) {
   if (!companyId) {
     return NextResponse.json({ error: 'companyId is required.' }, { status: 400 });
   }
+  const denied = await authorizeCompany(companyId);
+  if (denied) return denied;
   try {
     const data = await loadWorkspace(companyId);
     return NextResponse.json({ data });
@@ -36,13 +39,13 @@ export async function POST(req: Request) {
   if (!companyId || !body.state) {
     return NextResponse.json({ error: 'companyId and state are required.' }, { status: 400 });
   }
+  const denied = await authorizeCompany(companyId);
+  if (denied) return denied;
   try {
     await saveWorkspace(companyId, { state: body.state, role: body.role || 'admin' });
     return NextResponse.json({ ok: true });
   } catch (err) {
-    return NextResponse.json(
-      { error: (err as Error)?.message || 'Save failed.' },
-      { status: 500 }
-    );
+    const msg = (err as Error)?.message || 'Save failed.';
+    return NextResponse.json({ error: msg }, { status: /different company/i.test(msg) ? 409 : 500 });
   }
 }

@@ -155,6 +155,10 @@ export default function AppShell({ children }: { children: ReactNode }) {
   // First-login welcome flow (password → confetti → role-aware tour). Shown
   // once per (account, user) to the actual user — never to a rep viewing-as.
   const [welcome, setWelcome] = useState(false);
+  // Onboarding overlays (welcome tour, setup wizard) only render once we've
+  // checked whether this user already finished them — otherwise the wizard
+  // flashes for a frame on every page load.
+  const [onboardingKnown, setOnboardingKnown] = useState(false);
   // The Nova (sales console) link only shows on the Nova hostname (and local dev).
   // On the customer app host (e.g. ent.stage.heyvacay.co) it is hidden, and the
   // /sales routes are redirected to the Nova host by middleware.
@@ -205,6 +209,7 @@ export default function AppShell({ children }: { children: ReactNode }) {
     }
   };
   useEffect(() => {
+    setOnboardingKnown(true);
     if (viewingAs) {
       setWelcome(false);
       return;
@@ -533,7 +538,7 @@ export default function AppShell({ children }: { children: ReactNode }) {
       {/* After the welcome tour, the account admin runs the self-guided setup —
           only when the account still requires it and it isn't done, and never
           while a rep is viewing-as (the rep toggles the requirement instead). */}
-      {!welcome && !viewingAs && role === 'admin' &&
+      {onboardingKnown && !welcome && !viewingAs && role === 'admin' &&
         state.company.setup?.required && !state.company.setup?.completedAt && (
           <SetupWizard onDone={() => { /* completeSetup already cleared required */ }} />
         )}
@@ -541,7 +546,7 @@ export default function AppShell({ children }: { children: ReactNode }) {
       {/* A department head with rules permission gets a scoped setup to set the
           travel rules for their own department. Shown once, after any account
           setup, and never while viewing-as. */}
-      {!welcome && !viewingAs && !deptDone && activeUser.canSetDepartmentRules &&
+      {onboardingKnown && !welcome && !viewingAs && !deptDone && activeUser.canSetDepartmentRules &&
         !(role === 'admin' && state.company.setup?.required && !state.company.setup?.completedAt) && (
           <DepartmentSetup onDone={finishDeptSetup} />
         )}
