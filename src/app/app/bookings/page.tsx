@@ -53,7 +53,15 @@ export default function BookingsPage() {
     if (isSuperAdmin) base.push({ key: 'company', label: "Company's" });
     return base;
   }, [isSuperAdmin]);
-  const [scope, setScope] = useState<'mine' | 'team' | 'company'>('mine');
+  // A manager with no trips of their own lands on the trips they oversee
+  // (company for a super admin, otherwise their team) instead of an empty list.
+  const [scope, setScope] = useState<'mine' | 'team' | 'company'>(() =>
+    state.bookings.some((b) => b.travelerId === activeUser.id)
+      ? 'mine'
+      : isSuperAdmin
+        ? 'company'
+        : 'team'
+  );
   const effectiveScope = scopes.some((s) => s.key === scope) ? scope : 'mine';
 
   const scoped = useMemo(
@@ -134,8 +142,10 @@ export default function BookingsPage() {
                 <div className="flex flex-wrap items-center gap-2">
                   <p className="font-semibold text-slate-800">{b.title}</p>
                   {b.status === 'confirmed' && <Badge color="green">Confirmed</Badge>}
-                  {b.status === 'pending_approval' && (
-                    <Badge color="amber">Pending approval</Badge>
+                  {b.status === 'pending_approval' && b.offer?.status === 'offered' ? (
+                    <Badge color="brand">Change proposed · waiting on traveler</Badge>
+                  ) : (
+                    b.status === 'pending_approval' && <Badge color="amber">Pending approval</Badge>
                   )}
                   {b.status === 'cancelled' && <Badge color="slate">Cancelled</Badge>}
                 </div>
@@ -156,7 +166,11 @@ export default function BookingsPage() {
                     </p>
                   )}
                 </div>
-                {b.status === 'pending_approval' &&
+                {b.status === 'pending_approval' && b.offer?.status === 'offered' ? (
+                  <Button size="sm" variant="outline" href={`/app/approvals/${b.id}`}>
+                    View offer
+                  </Button>
+                ) : b.status === 'pending_approval' &&
                   (pendingApprovals.get(pendingKey('booking', b.id)) &&
                   pendingApprovals.get(pendingKey('booking', b.id))?.status !== 'done' ? (
                     <InlineApprovalCountdown entryKey={pendingKey('booking', b.id)} />

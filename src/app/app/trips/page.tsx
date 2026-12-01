@@ -1,5 +1,6 @@
 'use client';
 
+import { OfferBanner } from '@/components/app/OfferBanner';
 import { useState } from 'react';
 import { useStore } from '@/lib/store';
 import {
@@ -46,8 +47,10 @@ function TripCard({
         )}
         <div className="flex flex-wrap items-center gap-2">
           <p className="font-semibold text-slate-800">{b.title}</p>
-          {b.status === 'pending_approval' && (
-            <Badge color="amber">Pending approval</Badge>
+          {b.status === 'pending_approval' && b.offer?.status === 'offered' ? (
+            <Badge color="brand">Change proposed — review it above</Badge>
+          ) : (
+            b.status === 'pending_approval' && <Badge color="amber">Pending approval</Badge>
           )}
           {b.status === 'cancelled' && b.rejected && (
             <Badge color="red">Rejected</Badge>
@@ -274,6 +277,7 @@ export default function TripsPage() {
           </div>
         }
       />
+      <OfferBanner />
 
       {/* admin: my vs team, with person / sub-team filters */}
       {isAdmin && (

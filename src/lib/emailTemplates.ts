@@ -429,10 +429,37 @@ export function ridePolicyNoticeEmail(d: {
   };
 }
 
+/** A manager proposed a change ("approve if changed") — the traveler accepts or declines. */
+export function changeProposedEmail(d: {
+  travelerName?: string;
+  manager?: string;
+  title?: string;
+  note?: string;
+  oldPrice?: number;
+  newPrice?: number;
+  newRoomType?: string;
+}): { subject: string; html: string; text: string } {
+  const rows: [string, string][] = [];
+  if (d.newRoomType) rows.push(['New room', esc(d.newRoomType)]);
+  if (d.newPrice != null) rows.push(['New price', `${money(Number(d.newPrice))}${d.oldPrice != null ? ` <span style="color:#94a3b8;text-decoration:line-through">${money(Number(d.oldPrice))}</span>` : ''}`]);
+  const body = `
+    <p style="font-size:15px;color:#334155">Hi ${esc(d.travelerName || 'there')}, ${esc(d.manager || 'your manager')} will approve <strong>${esc(d.title)}</strong> with a change.</p>
+    ${d.note ? `<p style="font-size:14px;color:#334155"><strong>Their note:</strong> ${esc(d.note)}</p>` : ''}
+    ${rows.length ? kv(rows) : ''}
+    <p style="font-size:14px;color:#64748b">Accept it and the trip is booked as changed, or decline it.</p>
+    ${ctaButton(`${APP_URL}/app/trips`, 'Review the change')}`;
+  return {
+    subject: `Change proposed — ${String(d.title ?? 'your trip')}`,
+    html: wrap('Your manager proposed a change', body),
+    text: `${d.manager ?? 'Your manager'} proposed a change to ${d.title ?? 'your trip'}: ${d.note ?? ''} Review: ${APP_URL}/app/trips`,
+  };
+}
+
 export const TEMPLATES = {
   budgetAlert: budgetAlertEmail,
   autoPolicyChange: autoPolicyChangeEmail,
   ridePolicyNotice: ridePolicyNoticeEmail,
+  changeProposed: changeProposedEmail,
   confirmation: confirmationEmail,
   approvalPending: approvalPendingEmail,
   approvalDecided: approvalDecidedEmail,

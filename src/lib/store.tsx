@@ -2100,6 +2100,20 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   );
 
   const proposeChange: StoreApi['proposeChange'] = useCallback((id, data) => {
+    // Tell the traveler right away (email) — the offer also shows in-app.
+    const cur = stateRef.current.bookings.find((b) => b.id === id);
+    const trav = cur ? stateRef.current.users.find((u) => u.id === cur.travelerId) : undefined;
+    if (cur && trav?.email) {
+      sendEmail('changeProposed', trav.email, {
+        travelerName: trav.name.split(' ')[0],
+        manager: data.by,
+        title: cur.title,
+        note: data.note,
+        oldPrice: data.oldPrice ?? cur.price,
+        newPrice: data.newPrice,
+        newRoomType: data.newRoomType,
+      });
+    }
     setState((s) => ({
       ...s,
       bookings: s.bookings.map((b) =>

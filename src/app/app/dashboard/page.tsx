@@ -1,5 +1,6 @@
 'use client';
 
+import { OfferBanner } from '@/components/app/OfferBanner';
 import { useMemo, useState } from 'react';
 import { useStore } from '@/lib/store';
 import {
@@ -74,6 +75,7 @@ export default function AdminDashboard() {
         subtitle={`${state.company.name} · live travel & expense across the company`}
         actions={<Button href="/app/people" variant="outline" size="sm">Invite people</Button>}
       />
+      <OfferBanner />
 
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <StatCard

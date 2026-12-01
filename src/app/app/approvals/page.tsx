@@ -101,9 +101,13 @@ export default function ApprovalsPage() {
                     <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-2">
                         <p className="font-semibold text-slate-800">{b.title}</p>
-                        <Badge color="amber">
-                          <Shield className="h-3 w-3" /> Needs approval
-                        </Badge>
+                        {b.offer?.status === 'offered' ? (
+                          <Badge color="brand">Change proposed · waiting on traveler</Badge>
+                        ) : (
+                          <Badge color="amber">
+                            <Shield className="h-3 w-3" /> Needs approval
+                          </Badge>
+                        )}
                       </div>
                       <p className="mt-0.5 text-sm text-slate-400">{b.detail}</p>
                       <p className="mt-1 flex items-center gap-1.5 text-xs text-slate-400">

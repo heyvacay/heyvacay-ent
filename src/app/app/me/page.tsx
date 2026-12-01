@@ -1,5 +1,6 @@
 'use client';
 
+import { OfferBanner } from '@/components/app/OfferBanner';
 import { useStore } from '@/lib/store';
 import {
   Badge,
@@ -41,6 +42,7 @@ export default function MyDashboard() {
           </Button>
         }
       />
+      <OfferBanner />
 
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <StatCard
