@@ -11,6 +11,7 @@ import type {
 import { addDays, todayISO } from './format';
 import { demoReceiptSvg } from './demoReceipts';
 import { DEMO_AUTO_POLICY } from './autoPolicyDemo';
+import { LIVE_DEMO_BOOKINGS, LIVE_DEMO_USERS } from './liveMapDemo';
 
 const T = todayISO();
 
@@ -53,6 +54,7 @@ const users = [
     status: 'active' as const,
     loyalty: [{ program: 'United MileagePlus', number: 'UA38104922' }],
     personalLinked: true,
+    travelProfile: { phone: '(415) 555-0186' },
   },
   {
     id: 'u_marcus',
@@ -66,6 +68,7 @@ const users = [
     status: 'active' as const,
     loyalty: [{ program: 'Marriott Bonvoy', number: 'MB-882190' }],
     personalLinked: true,
+    travelProfile: { phone: '(212) 555-0119' },
   },
   {
     id: 'u_priya',
@@ -78,6 +81,7 @@ const users = [
     status: 'active' as const,
     loyalty: [],
     personalLinked: false,
+    travelProfile: { phone: '(512) 555-0164' },
   },
   {
     id: 'u_leo',
@@ -91,6 +95,7 @@ const users = [
     status: 'active' as const,
     loyalty: [],
     personalLinked: true,
+    travelProfile: { phone: '(206) 555-0131' },
   },
   {
     id: 'u_nadia',
@@ -103,6 +108,7 @@ const users = [
     status: 'active' as const,
     loyalty: [],
     personalLinked: true,
+    travelProfile: { phone: '(312) 555-0157' },
   },
   {
     id: 'u_sam',
@@ -116,6 +122,7 @@ const users = [
     loyalty: [],
     personalLinked: false,
   },
+  ...LIVE_DEMO_USERS,
 ];
 
 const budgets = [
@@ -184,6 +191,7 @@ const bookings: Booking[] = [
     marketPrice: 1180, price: 1003, savings: 177, pointsEarned: 251,
     status: 'confirmed', createdAt: addDays(T, -2),
   },
+  ...LIVE_DEMO_BOOKINGS,
 ];
 
 const expenses: Expense[] = [
