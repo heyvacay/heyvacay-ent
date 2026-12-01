@@ -1,17 +1,20 @@
 import type { Metadata, Viewport } from 'next';
-import { Inter, Sora } from 'next/font/google';
+import localFont from 'next/font/local';
 import './globals.css';
 
-const inter = Inter({
-  subsets: ['latin'],
+// Self-hosted (variable) fonts — the build never depends on Google Fonts being
+// reachable (a flaky fetch there used to fail deploys).
+const inter = localFont({
+  src: './fonts/inter-latin-var.woff2',
   variable: '--font-inter',
+  weight: '100 900',
   display: 'swap',
 });
 
-const sora = Sora({
-  subsets: ['latin'],
+const sora = localFont({
+  src: './fonts/sora-latin-var.woff2',
   variable: '--font-sora',
-  weight: ['500', '600', '700', '800'],
+  weight: '100 800',
   display: 'swap',
 });
 
