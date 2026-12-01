@@ -44,25 +44,53 @@ export async function POST(req: Request) {
     directOnly: incoming.directOnly ? true : undefined,
   };
 
-  try {
-    const res = await fetch(`${API_BASE_URL}/flights/search`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Accept: 'application/json', ...serviceAuthHeaders() },
-      body: JSON.stringify(payload),
-      cache: 'no-store',
-    });
-    const data = await res.json().catch(() => null);
-    if (!res.ok) {
-      return NextResponse.json(
-        { error: `Flight search failed (${res.status}).`, detail: data },
-        { status: 502 }
-      );
+  // The backend answers 502/503/504 when its flight supplier (Duffel) errors or
+  // times out — usually momentary. Retry those a couple of times with a short
+  // backoff before giving up, so one hiccup doesn't fail the traveler's search.
+  const RETRY_DELAYS = [800, 2000];
+  let lastStatus = 0;
+  let lastData: unknown = null;
+  let lastErr: unknown = null;
+  for (let attempt = 0; attempt <= RETRY_DELAYS.length; attempt++) {
+    try {
+      const res = await fetch(`${API_BASE_URL}/flights/search`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json', ...serviceAuthHeaders() },
+        body: JSON.stringify(payload),
+        cache: 'no-store',
+      });
+      const data = await res.json().catch(() => null);
+      if (res.ok) return NextResponse.json(data ?? { offers: [] });
+      lastStatus = res.status;
+      lastData = data;
+      lastErr = null;
+      if (![502, 503, 504].includes(res.status)) break;
+    } catch (err) {
+      lastErr = err;
     }
-    return NextResponse.json(data ?? { offers: [] });
-  } catch (err) {
+    if (attempt < RETRY_DELAYS.length) await new Promise((r) => setTimeout(r, RETRY_DELAYS[attempt]));
+  }
+
+  if (lastErr) {
+    console.error('[flights/search] backend unreachable', String(lastErr));
     return NextResponse.json(
-      { error: 'Could not reach the flight search service.', detail: String(err) },
-      { status: 502 }
+      { error: 'Flight search is temporarily unavailable. Please try again in a minute.', detail: String(lastErr) },
+      { status: 503 }
     );
   }
+  console.error('[flights/search] backend error', lastStatus, JSON.stringify(lastData)?.slice(0, 500));
+  return NextResponse.json(
+    { error: friendlyFlightError(lastStatus, lastData), status: lastStatus, detail: lastData },
+    { status: lastStatus >= 400 && lastStatus < 500 ? lastStatus : 503 }
+  );
+}
+
+/** A traveler-readable message for a failed backend search. */
+function friendlyFlightError(status: number, data: unknown): string {
+  const raw = (data as { message?: unknown } | null)?.message;
+  const msg = Array.isArray(raw) ? raw.join(' ') : typeof raw === 'string' ? raw : '';
+  if (status === 429) return 'Flight search is busy right now. Please try again in a minute.';
+  if (status >= 400 && status < 500 && msg) return msg;
+  if (/not configured/i.test(msg)) return 'Flight search isn’t switched on for this environment yet.';
+  return 'Airlines aren’t responding right now. Please try again in a minute.';
 }

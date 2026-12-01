@@ -39,6 +39,8 @@ export default function PlanTripPage() {
   const [hotels, setHotels] = useState<InventoryOption[] | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Why the flight leg came back empty (supplier error), shown on the flight step.
+  const [flightNote, setFlightNote] = useState<string | null>(null);
 
   const [pickFlight, setPickFlight] = useState<InventoryOption | null>(null);
   const [pickHotel, setPickHotel] = useState<InventoryOption | null>(null);
@@ -86,7 +88,9 @@ export default function PlanTripPage() {
       // Resolve the destination airport from its city for the flight leg.
       const destAirports = await placesFlights(d.label.split(',')[0]);
       const destCode = destAirports[0]?.code ?? '';
-      const [fl, hp] = await Promise.all([
+      // Hotels and flights load independently: a flight-supplier hiccup
+      // shouldn't hide the hotels (the package starts on the stay step).
+      const [fl, hp] = await Promise.allSettled([
         destCode
           ? searchFlights({
               origin: o.code,
@@ -106,8 +110,23 @@ export default function PlanTripPage() {
           pageSize: 6,
         }),
       ]);
-      setFlights(fl.slice(0, 5));
-      setHotels(hp.options.slice(0, 6));
+      if (hp.status === 'rejected') throw hp.reason;
+      setHotels(hp.value.options.slice(0, 6));
+      if (fl.status === 'fulfilled') {
+        setFlights(fl.value.slice(0, 5));
+        setFlightNote(
+          !destCode
+            ? `We couldn’t find an airport for ${d.label.split(',')[0]}. Pick a nearby city and search again.`
+            : null
+        );
+      } else {
+        setFlights([]);
+        setFlightNote(
+          fl.reason instanceof Error && fl.reason.message
+            ? fl.reason.message
+            : 'Flight search is temporarily unavailable. Please try again in a minute.'
+        );
+      }
       // Package flow always starts on the hotel step.
       setStep('stay');
     } catch {
@@ -117,12 +136,66 @@ export default function PlanTripPage() {
     }
   };
 
-  const search = () => {
-    if (!origin || !dest) {
-      setError('Pick where you’re flying from and to.');
+  // Re-run only the flight leg (keeps the hotel the traveler already picked).
+  const [retrying, setRetrying] = useState(false);
+  const retryFlights = async () => {
+    if (!origin || !dest) return;
+    setRetrying(true);
+    try {
+      const destCode = (await placesFlights(dest.label.split(',')[0]))[0]?.code;
+      if (!destCode) return;
+      const fl = await searchFlights({
+        origin: origin.code,
+        destination: destCode,
+        departDate: start,
+        returnDate: end,
+        adults: 1,
+      });
+      setFlights(fl.slice(0, 5));
+      setFlightNote(null);
+    } catch (err) {
+      setFlightNote(
+        err instanceof Error && err.message
+          ? err.message
+          : 'Flight search is temporarily unavailable. Please try again in a minute.'
+      );
+    } finally {
+      setRetrying(false);
+    }
+  };
+
+  const search = async () => {
+    // Typed a city without clicking a suggestion? Pick it up automatically.
+    let o = origin;
+    let d = dest;
+    try {
+      if (!o && originText.trim()) o = (await placesFlights(originText.trim()))[0] ?? null;
+      if (!d && destText.trim())
+        d = (await placesHotels(destText.trim())).find((p) => p.type === 'region') ?? null;
+    } catch {
+      /* fall through to the messages below */
+    }
+    if (!o) {
+      setError(
+        originText.trim()
+          ? `We couldn’t find an airport for “${originText.trim()}”. Try a nearby city.`
+          : 'Enter the city you’re flying from.'
+      );
       return;
     }
-    runSearch(origin, dest, start, end);
+    if (!d) {
+      setError(
+        destText.trim()
+          ? `We couldn’t find “${destText.trim()}”. Check the spelling or try a nearby city.`
+          : 'Enter the city you’re going to.'
+      );
+      return;
+    }
+    setOrigin(o);
+    setOriginText(o.label);
+    setDest(d);
+    setDestText(d.label);
+    runSearch(o, d, start, end);
   };
 
   // Pre-fill + auto-search when we arrive from a single booking ("add a hotel /
@@ -428,8 +501,15 @@ export default function PlanTripPage() {
           {flights.length === 0 ? (
             <Card>
               <p className="py-4 text-center text-sm text-slate-400">
-                No flights found for these dates — adjust and search again.
+                {flightNote ?? 'No flights found for these dates — adjust and search again.'}
               </p>
+              {flightNote && (
+                <div className="pb-2 text-center">
+                  <Button size="sm" variant="outline" onClick={retryFlights} disabled={retrying}>
+                    {retrying ? 'Searching flights…' : 'Try flights again'}
+                  </Button>
+                </div>
+              )}
             </Card>
           ) : (
             <div className="space-y-3">

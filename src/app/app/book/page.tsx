@@ -522,12 +522,37 @@ export default function BookPage() {
   const [pkgDestText, setPkgDestText] = useState('');
   const [pkgDest, setPkgDest] = useState<HotelPlace | null>(null);
   const [pkgError, setPkgError] = useState<string | null>(null);
+  const [pkgBusy, setPkgBusy] = useState(false);
   const [hotelPlace, setHotelPlace] = useState<HotelPlace | null>(null);
 
   // shared
   const [start, setStart] = useState(addDays(todayISO(), 14));
   const [end, setEnd] = useState(addDays(todayISO(), 17));
   const [travelerId, setTravelerId] = useState(activeUser.id);
+
+  // "Flying from" starts at the traveler's home city, resolved to its main
+  // airport, so a flight or package search needs only the destination.
+  const homeOriginDone = useRef(false);
+  useEffect(() => {
+    const home = activeUser.homeCity?.trim();
+    if (!home || homeOriginDone.current || origin || originText) return;
+    homeOriginDone.current = true;
+    let live = true;
+    (async () => {
+      try {
+        const match = (await placesFlights(home.split(',')[0]))[0];
+        if (live && match) {
+          setOrigin(match);
+          setOriginText(match.label);
+        }
+      } catch {
+        /* leave it for the traveler to type */
+      }
+    })();
+    return () => {
+      live = false;
+    };
+  }, [activeUser.homeCity, origin, originText]);
   // null = booking for an employee from the list; a string = a custom guest name.
   const [guestName, setGuestName] = useState<string | null>(null);
   const [eventId, setEventId] = useState(searchParams.get('eventId') ?? '');
@@ -1414,26 +1439,53 @@ export default function BookPage() {
             {pkgError && <p className="mt-3 text-sm text-red-600">{pkgError}</p>}
             <Button
               className="mt-4"
-              onClick={() => {
-                if (!origin || !pkgDest) {
-                  setPkgError('Pick where you’re flying from and where you’re going.');
-                  return;
-                }
+              disabled={pkgBusy}
+              onClick={async () => {
                 if (!end || end <= start) {
                   setPkgError('Check-out must be after check-in.');
                   return;
                 }
+                if (!originText.trim() || !pkgDestText.trim()) {
+                  setPkgError(
+                    !originText.trim()
+                      ? 'Enter the city you’re flying from.'
+                      : 'Enter the city you’re going to.'
+                  );
+                  return;
+                }
                 setPkgError(null);
-                const qs = new URLSearchParams({
-                  origin: origin.code,
-                  dest: pkgDest.label,
-                  start,
-                  end,
-                });
-                router.push(`/app/plan?${qs.toString()}`);
+                setPkgBusy(true);
+                try {
+                  // Typed a city without clicking a suggestion? Pick it up:
+                  // the city's main airport, and the city itself for the stay.
+                  let o = origin;
+                  let d = pkgDest;
+                  if (!o) o = (await placesFlights(originText.trim()))[0] ?? null;
+                  if (!d)
+                    d =
+                      (await placesHotels(pkgDestText.trim())).find((p) => p.type === 'region') ?? null;
+                  if (!o) {
+                    setPkgError(`We couldn’t find an airport for “${originText.trim()}”. Try a nearby city.`);
+                    return;
+                  }
+                  if (!d) {
+                    setPkgError(`We couldn’t find “${pkgDestText.trim()}”. Check the spelling or try a nearby city.`);
+                    return;
+                  }
+                  setOrigin(o);
+                  setOriginText(o.label);
+                  setPkgDest(d);
+                  setPkgDestText(d.label);
+                  const qs = new URLSearchParams({ origin: o.code, dest: d.label, start, end });
+                  router.push(`/app/plan?${qs.toString()}`);
+                } catch {
+                  setPkgError('Couldn’t look up those cities. Check your connection and try again.');
+                } finally {
+                  setPkgBusy(false);
+                }
               }}
             >
-              Search packages
+              {pkgBusy ? 'Finding airports…' : 'Search packages'}
             </Button>
           </>
         ) : (

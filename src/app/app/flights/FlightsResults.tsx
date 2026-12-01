@@ -246,6 +246,7 @@ export default function FlightsResults() {
   const [results, setResults] = useState<InventoryOption[] | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
   const [detailOpt, setDetailOpt] = useState<InventoryOption | null>(null);
   const [selected, setSelected] = useState<InventoryOption | null>(null);
   const [travelerId, setTravelerId] = useState(params.get('travelerId') || activeUser.id);
@@ -277,13 +278,14 @@ export default function FlightsResults() {
     let live = true;
     setLoading(true);
     setError(null);
+    setResults(null);
     searchFlights({ origin, destination, departDate, returnDate, cabinClass: cabin, adults: 1 })
       .then((r) => live && (setResults(r), setLoading(false)))
       .catch((e) => live && (setError(e instanceof Error ? e.message : 'Search failed.'), setLoading(false)));
     return () => {
       live = false;
     };
-  }, [origin, destination, departDate, returnDate, cabin]);
+  }, [origin, destination, departDate, returnDate, cabin, attempt]);
 
   const forceApproval = approvalModeFor(travelerId) === 'pre_approval';
 
@@ -412,8 +414,13 @@ export default function FlightsResults() {
       )}
 
       {error && (
-        <Card className="border-amber-200 bg-amber-50">
+        <Card className="flex flex-wrap items-center justify-between gap-3 border-amber-200 bg-amber-50">
           <p className="text-sm text-amber-700">{error}</p>
+          {error !== 'Missing search details.' && (
+            <Button size="sm" variant="outline" onClick={() => setAttempt((n) => n + 1)}>
+              Try again
+            </Button>
+          )}
         </Card>
       )}
 
