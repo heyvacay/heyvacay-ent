@@ -22,7 +22,9 @@ import { money, num, dateRange } from '@/lib/format';
 import { sendEmail } from '@/lib/email';
 import { BookingChat } from '@/components/app/BookingChat';
 import { CustomFieldsSummary } from '@/components/app/CheckoutFields';
-import { getHotelDetail } from '@/lib/search';
+import { getHotelDetail, type HotelDetailData } from '@/lib/search';
+import { buildPrebookPayload, splitName } from '@/lib/liveBooking';
+import type { Booking, LiveBookingContext } from '@/lib/types';
 import {
   defaultSelection,
   resolveLeaf,
@@ -31,6 +33,64 @@ import {
   type UiRoom,
 } from '@/lib/hotelRooms';
 import { Shield, Check, Gift, Wallet, BookingTypeIcon } from '@/components/icons';
+
+/**
+ * Live supplier payload for booking `room` in place of the traveler's pick —
+ * the same snapshot a traveler's own approval request carries — so accepting
+ * a counter-offer really books the proposed room.
+ */
+function roomLiveContext(
+  room: UiRoom,
+  detail: HotelDetailData,
+  b: Booking,
+  traveler?: { name: string; email: string }
+): LiveBookingContext | undefined {
+  const leaf = resolveLeaf(room, defaultSelection(room));
+  const rate = leaf?.meal.rateRef;
+  if (!rate?.book_hash || !b.hid) return undefined;
+  const allIn = Math.ceil((rate.price || 0) + sumPayAtProperty(rate.taxes_fees));
+  const prev = b.liveContext?.kind === 'hotel' ? b.liveContext : undefined;
+  const adults = Number((prev?.prebook as { adults?: number } | undefined)?.adults) || 1;
+  const name = splitName(b.guestName || traveler?.name || '');
+  try {
+    return {
+      kind: 'hotel',
+      prebook: buildPrebookPayload({
+        hid: b.hid,
+        detail,
+        rate: {
+          roomTitle: room.roomTitle,
+          bookHash: rate.book_hash,
+          price: allIn,
+          perNight: 0,
+          refund: '',
+          meal: leaf?.meal.label ?? '',
+          policy: 'in',
+          policyNotes: [],
+          points: 0,
+          rateRaw: rate.raw,
+          roomCapacity: room.capacity,
+          roomImages: room.images,
+          roomAmenities: room.amenities,
+          currency: rate.currency,
+        },
+        checkin: b.startDate,
+        checkout: b.endDate,
+        adults,
+      }),
+      bookHash: rate.book_hash,
+      amount: allIn,
+      currency: rate.currency || 'USD',
+      guest: prev?.guest ?? {
+        firstName: name.firstName,
+        lastName: name.lastName,
+        email: traveler?.email ?? '',
+      },
+    };
+  } catch {
+    return undefined;
+  }
+}
 
 /** Representative all-in total for a room (default bed/refund/meal). */
 function roomAllIn(room: UiRoom): { title: string; price: number; image?: string } | null {
@@ -65,6 +125,7 @@ export default function ApprovalDetail({ id }: { id: string }) {
   const [offerMode, setOfferMode] = useState(false);
   const [offer, setOffer] = useState({ note: '', newRoomType: '', newPrice: 0, newImage: '' });
   const [rooms, setRooms] = useState<UiRoom[] | null>(null);
+  const [hotelDetail, setHotelDetail] = useState<HotelDetailData | null>(null);
   const [loadingRooms, setLoadingRooms] = useState(false);
   const [popupDismissed, setPopupDismissed] = useState(false);
 
@@ -77,7 +138,10 @@ export default function ApprovalDetail({ id }: { id: string }) {
       return;
     setLoadingRooms(true);
     getHotelDetail({ hid: b0.hid, checkin: b0.startDate, checkout: b0.endDate, adults: 1 })
-      .then((d) => setRooms(d.uiRooms))
+      .then((d) => {
+        setHotelDetail(d);
+        setRooms(d.uiRooms);
+      })
       .catch(() => setRooms([]))
       .finally(() => setLoadingRooms(false));
   }, [rooms, b0]);
@@ -164,7 +228,16 @@ export default function ApprovalDetail({ id }: { id: string }) {
 
   const sendOffer = () => {
     if (!offer.note.trim() && !offer.newRoomType.trim() && !offer.newPrice) return;
+    // The proposed room's live payload, so the traveler's "Accept" books it.
+    const room = offer.newRoomType
+      ? rooms?.find((r) => roomAllIn(r)?.title === offer.newRoomType)
+      : undefined;
+    const trav = userById(b.travelerId);
+    const newLiveContext =
+      room && hotelDetail ? roomLiveContext(room, hotelDetail, b, trav) : undefined;
     proposeChange(b.id, {
+      newLiveContext,
+      newImages: room?.images?.length ? room.images : undefined,
       note: offer.note.trim() || 'Proposed a change to your booking.',
       newRoomType: offer.newRoomType.trim() || undefined,
       newPrice: offer.newPrice > 0 ? offer.newPrice : undefined,

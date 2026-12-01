@@ -13,6 +13,8 @@ import { ONBOARDING_TEMPLATE, type SalesCompany, type Tier } from './crm';
 const KEY = 'hv_crm_demo_v2';
 
 export function pushSignupToCrm(p: {
+  /** The new company's workspace id (so Nova "enter account" opens it). */
+  companyId: string;
   companyName: string;
   workEmail: string;
   annualSpend: number;
@@ -23,9 +25,9 @@ export function pushSignupToCrm(p: {
     const companies: SalesCompany[] = raw ? JSON.parse(raw) : [];
     const domain = p.workEmail.split('@')[1] ?? '';
     // Avoid duplicates if they refresh / re-submit.
-    if (domain && companies.some((c) => c.domain === domain)) return;
+    if (companies.some((c) => c.id === p.companyId)) return;
 
-    const id = `co_${Math.random().toString(36).slice(2, 8)}`;
+    const id = p.companyId;
     const today = new Date().toISOString().slice(0, 10);
     const tier: Tier =
       p.annualSpend > 2_000_000 ? 'Enterprise' : p.annualSpend > 500_000 ? 'Mid-Market' : 'SMB';
@@ -71,6 +73,14 @@ export function pushSignupToCrm(p: {
     };
 
     localStorage.setItem(KEY, JSON.stringify([co, ...companies]));
+    // Add it to the SHARED Nova book on the server too (upsert — never
+    // replaces other companies), so every rep on every device sees it.
+    void fetch('/api/crm', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ companies: [co] }),
+      keepalive: true,
+    }).catch(() => {});
   } catch {
     /* ignore */
   }

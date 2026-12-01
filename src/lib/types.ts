@@ -356,6 +356,10 @@ export interface Booking {
     /** Snapshot of what's being changed from, so the traveler sees before→after. */
     oldPrice?: number;
     oldRoomType?: string;
+    /** Live supplier payload for the proposed room, so accepting the offer
+     *  books THAT room for real (same path as a manager approval). */
+    newLiveContext?: LiveBookingContext;
+    newImages?: string[];
     by: string;
     status: 'offered' | 'accepted' | 'declined';
   };

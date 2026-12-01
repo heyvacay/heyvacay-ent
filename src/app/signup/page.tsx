@@ -3,7 +3,7 @@
 import { useMemo, useState, type ReactNode } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useStore } from '@/lib/store';
+import { provisionSignupCompany } from '@/lib/store';
 import { Logo } from '@/components/app/Logo';
 import { Button, Field, Input, cn } from '@/components/app/ui';
 import { isWorkEmail, workEmailError } from '@/lib/validate';
@@ -168,7 +168,20 @@ function StepShell({
 /* ---------- the flow ---------- */
 
 export default function SignupPage() {
-  const { completeOnboarding, setRole, setActiveUser, state } = useStore();
+  // Every self-signup is a brand-new company with its own id (kept for the
+  // whole signup, so the login registered at the email step and the workspace
+  // created at the end are the same tenant — never the demo company).
+  const [companyId] = useState(() => {
+    try {
+      const saved = sessionStorage.getItem('hv_signup_company_id');
+      if (saved) return saved;
+      const id = `co_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+      sessionStorage.setItem('hv_signup_company_id', id);
+      return id;
+    } catch {
+      return `co_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+    }
+  });
   const router = useRouter();
 
   const [started, setStarted] = useState(false);
@@ -245,20 +258,22 @@ export default function SignupPage() {
           ? history
           : undefined,
     };
-    completeOnboarding(profile);
-    // Notify the CRM: add the company + a welcome task for the account manager.
+    const domain = profile.workEmail.split('@')[1]?.toLowerCase() ?? '';
+    // Create the company as its own account (local + shared server store).
+    provisionSignupCompany({ id: companyId, name: profile.companyName, domain }, profile);
+    // Notify the CRM (shared Nova book): add the company + a welcome task.
     pushSignupToCrm({
+      companyId,
       companyName: profile.companyName,
       workEmail: profile.workEmail,
       annualSpend: profile.annualSpend,
       teamSize: Number(form.teamSize) || undefined,
     });
-    setActiveUser('u_admin');
-    setRole('admin');
     // The owner just went through signup — don't also show them the
     // first-login welcome flow inside the app.
     try {
-      localStorage.setItem('hv_ent_welcomed_hv_ent_demo_v2_u_admin', '1');
+      localStorage.setItem(`hv_ent_welcomed_hv_ent_acct_${companyId}_u_admin`, '1');
+      sessionStorage.removeItem('hv_signup_company_id');
     } catch {
       /* ignore */
     }
@@ -501,7 +516,7 @@ export default function SignupPage() {
                   <SignupVerify
                     email={form.workEmail.trim()}
                     company={form.companyName}
-                    companyId={state.company.id}
+                    companyId={companyId}
                     firstName={form.firstName.trim()}
                     lastName={form.lastName.trim()}
                     password={password}

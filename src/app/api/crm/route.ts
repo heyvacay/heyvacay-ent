@@ -1,8 +1,9 @@
 import { NextResponse } from 'next/server';
 import {
   loadCollection,
-  saveCollection,
   loadRecord,
+  putCollectionItem,
+  saveCollection,
   saveRecord,
 } from '@/lib/workspaceStore.server';
 import type { Rep, SalesCompany } from '@/lib/crm';
@@ -60,20 +61,41 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: 'Invalid request body.' }, { status: 400 });
   }
   try {
+    // UPSERT only: each device sends the companies/reps it has, and the server
+    // adds or updates them — it never deletes ones a device doesn't know about.
+    // (A whole-list replace let a browser that hadn't seen a new company — e.g.
+    // a self-signup from another computer — wipe it from the shared book.)
+    const companies = Array.isArray(body.companies) ? body.companies.filter((c) => c && typeof c.id === 'string' && c.id) : [];
+    const reps = Array.isArray(body.reps) ? body.reps.filter((r) => r && typeof r.name === 'string' && r.name) : [];
     await Promise.all([
-      Array.isArray(body.companies)
-        ? saveCollection<SalesCompany>(CRM_PK, 'salescompany', body.companies)
-        : Promise.resolve(),
-      Array.isArray(body.reps)
-        ? saveCollection<Rep>(CRM_PK, 'rep', body.reps, (r) => r.name)
-        : Promise.resolve(),
-      saveRecord(CRM_PK, 'settings', {
-        commission: body.commission ?? null,
-        commissionApprovals: body.commissionApprovals ?? [],
-      }),
+      ...companies.map((c) => putCollectionItem(CRM_PK, 'salescompany', c.id, c)),
+      ...reps.map((r) => putCollectionItem(CRM_PK, 'rep', r.name, r)),
     ]);
+    // Settings only when this request actually carries them (a signup push
+    // must not reset commission settings).
+    if ('commission' in body || 'commissionApprovals' in body) {
+      const prev = (await loadRecord<CrmSettings>(CRM_PK, 'settings')) ?? {};
+      await saveRecord(CRM_PK, 'settings', {
+        commission: 'commission' in body ? body.commission ?? null : prev.commission ?? null,
+        commissionApprovals:
+          'commissionApprovals' in body ? body.commissionApprovals ?? [] : prev.commissionApprovals ?? [],
+      });
+    }
     return NextResponse.json({ ok: true });
   } catch (err) {
     return NextResponse.json({ error: (err as Error)?.message || 'Save failed.' }, { status: 500 });
+  }
+}
+
+/** Explicit removal (POST is upsert-only): DELETE /api/crm?rep=<name>. */
+export async function DELETE(req: Request) {
+  const rep = new URL(req.url).searchParams.get('rep') || '';
+  if (!rep) return NextResponse.json({ error: 'rep is required.' }, { status: 400 });
+  try {
+    const reps = await loadCollection<Rep>(CRM_PK, 'rep');
+    await saveCollection<Rep>(CRM_PK, 'rep', reps.filter((r) => r.name !== rep), (r) => r.name);
+    return NextResponse.json({ ok: true });
+  } catch (err) {
+    return NextResponse.json({ error: (err as Error)?.message || 'Delete failed.' }, { status: 500 });
   }
 }

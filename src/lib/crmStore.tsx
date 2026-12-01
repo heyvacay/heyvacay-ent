@@ -271,10 +271,11 @@ export function CrmProvider({ children }: { children: ReactNode }) {
       setReps((rs) => rs.map((r) => (r.name === name ? { ...r, ...patch } : r))),
     []
   );
-  const removeRep = useCallback(
-    (name: string) => setReps((rs) => rs.filter((r) => r.name !== name)),
-    []
-  );
+  const removeRep = useCallback((name: string) => {
+    setReps((rs) => rs.filter((r) => r.name !== name));
+    // The shared book is upsert-only, so removals are sent explicitly.
+    void fetch(`/api/crm?rep=${encodeURIComponent(name)}`, { method: 'DELETE' }).catch(() => {});
+  }, []);
 
   const companyById = useCallback(
     (id: string) => companies.find((c) => c.id === id),

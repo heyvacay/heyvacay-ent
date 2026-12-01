@@ -4,6 +4,7 @@ import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { cn } from './ui';
 import { Check, MapPin } from '@/components/icons';
 import { placesHotels } from '@/lib/search';
+import { searchPlaces } from '@/lib/geo';
 import { MAJOR_CITIES, matchCities, sameCity } from '@/lib/cities';
 
 const regionOf = (c: string) => {
@@ -81,14 +82,23 @@ export function CitySelect({
     setLoading(true);
     const t = setTimeout(async () => {
       try {
-        const places = await placesHotels(term);
+        // Two live sources: the hotel destination index, and the map geocoder
+        // (knows towns + neighborhoods like Forest Hills, Queens, NY).
+        const [hotel, geo] = await Promise.all([
+          placesHotels(term).catch(() => []),
+          searchPlaces(term).then((r) => r.places).catch(() => []),
+        ]);
         if (!live) return;
-        setRemote(
-          places
+        setRemote([
+          ...hotel
             .filter((p) => p.type === 'region' && p.label)
             .slice(0, 6)
-            .map((p) => ({ city: p.label.split(',')[0].trim(), region: p.sub }))
-        );
+            .map((p) => ({ city: p.label.split(',')[0].trim(), region: p.sub })),
+          ...geo
+            .filter((p) => p.kind === 'city' && p.name)
+            .slice(0, 6)
+            .map((p) => ({ city: p.name, region: p.detail })),
+        ]);
       } catch {
         if (live) setRemote([]);
       } finally {
@@ -103,8 +113,12 @@ export function CitySelect({
 
   const options = useMemo(() => {
     const out: Option[] = [];
-    const seen = (c: string) =>
-      out.some((o) => sameCity(o.city, c)) || exclude.some((x) => sameCity(x, c));
+    // Same name in different places (Forest Hills, NY vs. Forest Hills, KY) are
+    // different options — dedupe on name + region.
+    const norm = (r: string) => r.toLowerCase().replace(/[^a-z]/g, '');
+    const seen = (c: string, region = '') =>
+      out.some((o) => sameCity(o.city, c) && (!region || !o.region || norm(o.region) === norm(region) || norm(o.region).includes(norm(region)) || norm(region).includes(norm(o.region)))) ||
+      exclude.some((x) => sameCity(x, c));
     const q = text.trim().toLowerCase();
     for (const c of suggestions) {
       if (!c || seen(c)) continue;
@@ -113,7 +127,7 @@ export function CitySelect({
       }
     }
     for (const o of matchCities(text, 8)) if (!seen(o.city)) out.push(o);
-    for (const o of remote) if (o.city && !seen(o.city)) out.push(o);
+    for (const o of remote) if (o.city && !seen(o.city, o.region)) out.push(o);
     return out.slice(0, 8);
   }, [text, remote, exclude, suggestions]);
 

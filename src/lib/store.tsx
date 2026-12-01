@@ -166,6 +166,34 @@ function mergeLoaded(s: AppState): AppState {
 }
 
 /**
+ * Self-signup: create the new company as its OWN account (fresh id, empty
+ * workspace + the onboarding answers), cache it, point this browser at it and
+ * save it to the shared server store — so it's a real, separate tenant that
+ * other devices and Nova can see. Never touches the demo workspace.
+ */
+export function provisionSignupCompany(
+  ctx: { id: string; name: string; domain: string },
+  profile: OnboardingProfile
+): AppState {
+  const base = seedAccount(ctx);
+  const state: AppState = {
+    ...applyOnboarding(base, profile),
+    activeUserId: 'u_admin',
+  };
+  try {
+    localStorage.setItem(acctKey(ctx.id), JSON.stringify({ state, role: 'admin', rev: Date.now() }));
+    localStorage.setItem('hv_ent_active_account', JSON.stringify({ id: ctx.id, name: ctx.name, domain: ctx.domain }));
+    sessionStorage.removeItem('hv_view_as');
+    sessionStorage.removeItem('hv_view_as_ctx');
+    window.dispatchEvent(new Event('hv-account-change'));
+  } catch {
+    /* ignore storage errors — the server copy below still lands */
+  }
+  void pushWorkspace(ctx.id, state, 'admin');
+  return state;
+}
+
+/**
  * When the shared server workspace is adopted, it must NOT clobber records the
  * current device just created and hasn't synced yet. A freshly-booked trip that
  * needs approval (status 'pending_approval') is only in local state + the fast
@@ -309,6 +337,61 @@ function freshSeed(): AppState {
 /** The base workspace for the default login, honoring the experience mode. */
 function defaultBase(): AppState {
   return readExperience() === 'fresh' ? freshSeed() : SEED;
+}
+
+/** Apply a self-signup onboarding profile to a workspace (pure). */
+function applyOnboarding(s: AppState, profile: OnboardingProfile): AppState {
+  const newInvites = profile.invites
+    .map((e) => e.trim())
+    .filter(Boolean)
+    .filter(
+      (e) => !s.users.some((u) => u.email.toLowerCase() === e.toLowerCase())
+    )
+    .map((email) => ({
+      id: uid('u'),
+      name: email
+        .split('@')[0]
+        .replace(/[._]+/g, ' ')
+        .replace(/\b\w/g, (c) => c.toUpperCase()),
+      email,
+      role: 'employee' as const,
+      department: 'Unassigned',
+      title: 'Teammate',
+      status: 'invited' as const,
+      loyalty: [],
+      personalLinked: false,
+    }));
+  const ownerName = [profile.firstName, profile.lastName]
+    .map((x) => (x ?? '').trim())
+    .filter(Boolean)
+    .join(' ');
+  return {
+    ...s,
+    company: {
+      ...s.company,
+      name: profile.companyName || s.company.name,
+      currency: profile.currency || s.company.currency,
+    },
+    onboarding: profile,
+    users: [
+      // Name + email the signed-up owner (the admin account) from signup.
+      ...s.users.map((u) =>
+        u.id === 'u_admin'
+          ? {
+              ...u,
+              name: ownerName || u.name,
+              email: profile.workEmail || u.email,
+            }
+          : u
+      ),
+      ...newInvites,
+    ],
+    integrations: s.integrations.map((i) =>
+      profile.integrations.includes(i.id)
+        ? { ...i, status: 'requested' as const }
+        : i
+    ),
+  };
 }
 
 /** A clean workspace for a newly-entered company: seed structure (users,
@@ -555,11 +638,14 @@ export interface StoreApi {
       newImage?: string;
       oldPrice?: number;
       oldRoomType?: string;
+      newLiveContext?: LiveBookingContext;
+      newImages?: string[];
       by: string;
     }
   ) => void;
-  /** Traveler responds to a counter-offer. */
-  respondOffer: (id: string, accept: boolean) => void;
+  /** Traveler responds to a counter-offer. Accepting runs the real booking
+   *  (supplier order + confirmation email), like a manager approval. */
+  respondOffer: (id: string, accept: boolean) => Promise<AutoBookResult | null>;
   /** Send a message in a booking's traveler↔manager chat. */
   sendChat: (
     id: string,
@@ -2125,6 +2211,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
                 newPrice: data.newPrice,
                 newRoomType: data.newRoomType,
                 newImage: data.newImage,
+                newLiveContext: data.newLiveContext,
+                newImages: data.newImages,
                 oldPrice: data.oldPrice ?? b.price,
                 oldRoomType: data.oldRoomType ?? b.roomType,
                 by: data.by,
@@ -2165,52 +2253,87 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     }));
   }, []);
 
-  const respondOffer: StoreApi['respondOffer'] = useCallback((id, accept) => {
-    setState((s) => {
-      const bk = s.bookings.find((b) => b.id === id);
-      if (!bk || !bk.offer) return s;
+  const respondOffer: StoreApi['respondOffer'] = useCallback(
+    async (id, accept) => {
+      const bk = stateRef.current.bookings.find((b) => b.id === id);
+      if (!bk || !bk.offer || bk.offer.status !== 'offered') return null;
+      const offer = bk.offer;
+      const trav = stateRef.current.users.find((u) => u.id === bk.travelerId);
+      const chatMsg = (text: string) => ({
+        id: uid('cm'),
+        authorId: bk.travelerId,
+        author: trav?.name ?? 'Traveler',
+        role: 'traveler' as const,
+        text,
+        ts: new Date().toISOString(),
+      });
+
       if (!accept) {
-        return {
+        setState((s) => ({
           ...s,
           bookings: s.bookings.map((b) =>
             b.id === id
-              ? { ...b, status: 'cancelled', offer: { ...b.offer!, status: 'declined' } }
+              ? {
+                  ...b,
+                  status: 'cancelled',
+                  offer: { ...b.offer!, status: 'declined' },
+                  chat: [...(b.chat ?? []), chatMsg('Declined the proposed change.')],
+                }
               : b
           ),
           points: s.points.filter((p) => p.bookingId !== id),
-        };
+        }));
+        return null;
       }
-      // Accept: apply the proposed changes and confirm, awarding points.
-      const newPrice = bk.offer.newPrice ?? bk.price;
-      const points = [
-        ...s.points,
-        {
-          id: uid('pt'),
-          userId: bk.travelerId,
-          delta: bk.pointsEarned,
-          reason: `${bk.type === 'flight' ? 'Flight' : bk.type === 'rideshare' ? 'Ride' : 'Hotel'} · ${bk.title}`,
-          bucket: 'self' as const,
-          bookingId: bk.id,
-          createdAt: bk.createdAt,
-        },
-      ];
-      return {
+
+      // Accept = the change goes through the real booking flow. Apply the
+      // proposed room / price (and its live supplier payload) to the still-
+      // pending booking, then book it exactly like a manager approval does.
+      const roomChanged =
+        !!offer.newRoomType &&
+        offer.newRoomType.trim().toLowerCase() !== (bk.roomType ?? '').trim().toLowerCase();
+      // A room swap without a payload for the new room must never book the OLD
+      // room at the supplier — fall back to a local confirm in that case.
+      const liveContext = offer.newLiveContext ?? (roomChanged ? undefined : bk.liveContext);
+      const patch: Partial<Booking> = {
+        price: offer.newPrice ?? bk.price,
+        roomType: offer.newRoomType ?? bk.roomType,
+        images: offer.newImages?.length ? offer.newImages : offer.newImage ? [offer.newImage, ...(bk.images ?? []).slice(1)] : bk.images,
+        liveContext,
+        offer: { ...offer, status: 'accepted' },
+        rebookStatus: undefined,
+        rebookMessage: undefined,
+        chat: [...(bk.chat ?? []), chatMsg('Accepted the change — booking it now.')],
+      };
+      const apply = (s: AppState): AppState => ({
         ...s,
         bookings: s.bookings.map((b) =>
-          b.id === id
-            ? {
-                ...b,
-                status: 'confirmed',
-                price: newPrice,
-                roomType: bk.offer!.newRoomType ?? b.roomType,
-                offer: { ...b.offer!, status: 'accepted' },
-              }
-            : b
+          b.id === id ? { ...b, ...patch, status: 'pending_approval' as const } : b
         ),
-        points,
-      };
-    });
-  }, []);
+      });
+      // approveBookingLive reads stateRef — make the patch visible to it now.
+      stateRef.current = apply(stateRef.current);
+      setState(apply);
+
+      const res = await approveBookingLive(id, undefined, true);
+      const booked = res.status === 'booked' || res.status === 'live_off';
+      const updated = stateRef.current.bookings.find((b) => b.id === id) ?? { ...bk, ...patch };
+      if (trav?.email && booked) {
+        sendEmail('confirmation', trav.email, {
+          travelerName: updated.guestName || trav.name,
+          title: updated.title,
+          roomType: updated.roomType,
+          dates: dateRange(updated.startDate, updated.endDate),
+          total: res.status === 'booked' ? res.amount || updated.price : updated.price,
+          savings: updated.savings,
+          points: updated.pointsEarned,
+          inPolicy: (updated.policyNotes?.length ?? 0) === 0,
+        });
+      }
+      return res;
+    },
+    [approveBookingLive]
+  );
 
   const submitExpense: StoreApi['submitExpense'] = useCallback((data) => {
     setState((s) => ({
@@ -2277,59 +2400,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   const completeOnboarding: StoreApi['completeOnboarding'] = useCallback(
     (profile) => {
-      setState((s) => {
-        const newInvites = profile.invites
-          .map((e) => e.trim())
-          .filter(Boolean)
-          .filter(
-            (e) => !s.users.some((u) => u.email.toLowerCase() === e.toLowerCase())
-          )
-          .map((email) => ({
-            id: uid('u'),
-            name: email
-              .split('@')[0]
-              .replace(/[._]+/g, ' ')
-              .replace(/\b\w/g, (c) => c.toUpperCase()),
-            email,
-            role: 'employee' as const,
-            department: 'Unassigned',
-            title: 'Teammate',
-            status: 'invited' as const,
-            loyalty: [],
-            personalLinked: false,
-          }));
-        const ownerName = [profile.firstName, profile.lastName]
-          .map((x) => (x ?? '').trim())
-          .filter(Boolean)
-          .join(' ');
-        return {
-          ...s,
-          company: {
-            ...s.company,
-            name: profile.companyName || s.company.name,
-            currency: profile.currency || s.company.currency,
-          },
-          onboarding: profile,
-          users: [
-            // Name + email the signed-up owner (the admin account) from signup.
-            ...s.users.map((u) =>
-              u.id === 'u_admin'
-                ? {
-                    ...u,
-                    name: ownerName || u.name,
-                    email: profile.workEmail || u.email,
-                  }
-                : u
-            ),
-            ...newInvites,
-          ],
-          integrations: s.integrations.map((i) =>
-            profile.integrations.includes(i.id)
-              ? { ...i, status: 'requested' as const }
-              : i
-          ),
-        };
-      });
+      setState((s) => applyOnboarding(s, profile));
     },
     []
   );
