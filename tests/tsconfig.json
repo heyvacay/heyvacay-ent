@@ -12,5 +12,10 @@
     "plugins": []
   },
   "include": [],
-  "files": ["reporting.test.ts", "integrations.test.ts"]
+  "files": [
+    "reporting.test.ts",
+    "integrations.test.ts",
+    "budgetPeriod.test.ts",
+    "money.test.ts"
+  ]
 }

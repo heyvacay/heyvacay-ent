@@ -28,7 +28,7 @@ export function useEnterpriseInvoices(opts: { pollMs?: number; enabled?: boolean
   const enabled = opts.enabled ?? true;
 
   const seed = useMemo(() => (typeof window === 'undefined' ? true : enterpriseSeedAllowed()), []);
-  const { invoices, ready, error, refresh } = useCompanyInvoices(companyId, {
+  const { invoices, ready, error, refresh, terms } = useCompanyInvoices(companyId, {
     enabled,
     pollMs: opts.pollMs ?? 5000,
     seed,
@@ -63,6 +63,7 @@ export function useEnterpriseInvoices(opts: { pollMs?: number; enabled?: boolean
     bookings: state.bookings,
     userName,
     billTo,
+    terms,
   });
 
   const views: InvoiceView[] = useMemo(() => {

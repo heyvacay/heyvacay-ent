@@ -6,7 +6,8 @@ import { money2, shortDate } from '@/lib/format';
 import { fetchProof } from '@/lib/invoiceSync';
 import { validateProofDataUrl } from '@/lib/files/proofFile';
 import {
-  LATE_PCT_PER_WEEK,
+  lateFeeCountLabel,
+  lateFeeRuleText,
   REMIT,
   TAX_NOTE,
   invoiceCoverage,
@@ -209,7 +210,7 @@ export function BalanceSummary({ v }: { v: InvoiceView }) {
       <KV k="Invoice total" v={money2(v.inv.total)} />
       {v.lateFee > 0 && (
         <KV
-          k={<span className="text-red-600">Late fee ({v.weeksLate} wk × {Math.round(LATE_PCT_PER_WEEK * 100)}%)</span>}
+          k={<span className="text-red-600">Late fee ({lateFeeCountLabel(v)})</span>}
           v={<span className="text-red-600">{money2(v.lateFee)}</span>}
         />
       )}
@@ -394,6 +395,7 @@ export function InvoiceSheet({ v }: { v: InvoiceView }) {
               ['Issued', shortDate(inv.issued)],
               ['Due', shortDate(inv.due)],
               ['Terms', inv.terms],
+              ['Late fee', lateFeeRuleText(v.terms)],
               ...(inv.poNumber ? [['PO', inv.poNumber]] : []),
             ] as [string, string][]
           ).map(([k, val]) => (
@@ -487,7 +489,7 @@ export function InvoiceSheet({ v }: { v: InvoiceView }) {
           </div>
           {v.lateFee > 0 && (
             <div className="flex justify-between text-[#dc2626]">
-              <dt>Late fee ({v.weeksLate} wk × 3%)</dt>
+              <dt>Late fee ({lateFeeCountLabel(v)})</dt>
               <dd className="font-medium tabular-nums">{money2(v.lateFee)}</dd>
             </div>
           )}

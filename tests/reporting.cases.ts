@@ -226,7 +226,8 @@ export const CASES: Case[] = [
     data: 'SEED',
     check: expectGroups((s) =>
       Object.fromEntries(
-        s.budgets.filter((b) => b.scope === 'department').map((b) => [b.label, sum(live(s).filter((x) => x.department === b.refId).map((x) => x.price))])
+        // Annual budgets count only this calendar year's bookings (by booking date).
+        s.budgets.filter((b) => b.scope === 'department').map((b) => [b.label, sum(live(s).filter((x) => x.department === b.refId && booked(x).slice(0, 4) === TODAY.slice(0, 4)).map((x) => x.price))])
       )
     ),
   },

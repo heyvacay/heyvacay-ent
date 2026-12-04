@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { RECEIPT_OCR, VERYFI } from '@/lib/config.server';
+import { requireAccess } from '@/lib/auth/tenant.server';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -188,6 +189,10 @@ function fromVeryfi(d: Record<string, unknown>) {
 }
 
 export async function POST(req: Request) {
+  // Same tenant rules as the other company routes (signed-in user must belong
+  // to the company in x-hv-company-id; paid OCR isn't open to anyone on the web).
+  const access = await requireAccess({});
+  if (!access.ok) return access.response;
   let body: { image?: string; filename?: string } = {};
   try {
     body = await req.json();

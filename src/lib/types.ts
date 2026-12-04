@@ -86,6 +86,9 @@ export interface Company {
   name: string;
   currency: string; // ISO 4217, e.g. "USD"
   domain: string;
+  /** IANA time zone the company's budgets, reports and invoice periods are
+   *  counted in (default America/Chicago — see src/lib/dates.ts). */
+  timeZone?: string;
   /** Company-wide default booking approval mode (per-employee can override). */
   approvalMode?: BookingApprovalMode;
   /** Which roles/departments get full company-wide data visibility. */
@@ -469,8 +472,15 @@ export interface Expense {
   adjustments?: number;
   /** The receipt's own printed subtotal, when the scanner read one. */
   receiptSubtotal?: number;
-  /** ISO 4217 currency printed on the receipt (when not USD). */
+  /** ISO 4217 currency printed on the receipt (when not the company currency).
+   *  When set, `amount` is the CONVERTED amount in the company currency and
+   *  `originalAmount` is what the receipt says; line items, tax, tip,
+   *  adjustments and receiptSubtotal stay in the receipt currency. */
   currency?: string;
+  /** Receipt total in `currency` (foreign-currency expenses only). */
+  originalAmount?: number;
+  /** Exchange rate used to convert `originalAmount` → `amount`. */
+  fx?: FxRate;
   /** Explanation for the whole bill — rendered in red to approvers. */
   explanation?: string;
   /** Where the money was spent (drives the city expense policy). */
@@ -494,6 +504,23 @@ export interface Expense {
   reviewedAt?: string;
   /** Status trail (submitted → approved/rejected → reimbursed). */
   history?: ExpenseEvent[];
+}
+
+/** A currency conversion rate, recorded on the expense it was used for. */
+export interface FxRate {
+  /** Receipt currency (ISO 4217). */
+  from: string;
+  /** Company currency (ISO 4217). */
+  to: string;
+  /** Units of `to` per 1 unit of `from`. */
+  rate: number;
+  /** Where the rate came from ("open.er-api.com", "frankfurter.app", "built-in table"). */
+  source: string;
+  /** When the rate was published / fetched (ISO). */
+  asOf: string;
+  /** True when it's a built-in approximate rate, not a live market rate.
+   *  Estimated conversions never auto-approve. */
+  estimated: boolean;
 }
 
 /** One item on an itemized expense. */
@@ -995,6 +1022,8 @@ export interface ExpenseDraftData {
   adjustments: string;
   receiptSubtotal?: number;
   currency?: string;
+  /** Rate for `currency` → company currency (live or estimated). */
+  fx?: FxRate;
   receiptImage?: string;
   receiptName?: string;
   receiptKind?: 'image' | 'pdf';

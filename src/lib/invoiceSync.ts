@@ -23,6 +23,7 @@ import {
   type InvoiceActor,
   type InvoiceBillTo,
   type InvoiceOp,
+  type InvoiceTerms,
   type SharedInvoice,
 } from './sharedInvoices';
 
@@ -32,6 +33,8 @@ interface Entry {
   ready: boolean;
   /** Last fetch failed (offline / server error). */
   error: boolean;
+  /** The company's payment terms (from the server; undefined until loaded). */
+  terms?: InvoiceTerms;
 }
 
 const EMPTY: Entry = { list: [], ready: false, error: false };
@@ -83,8 +86,13 @@ function getChannel(): BroadcastChannel | null {
   return channel;
 }
 
-function writeCache(id: string, list: SharedInvoice[], opts: { broadcast?: boolean; error?: boolean } = {}) {
-  mem.set(id, { list, ready: true, error: !!opts.error });
+function writeCache(
+  id: string,
+  list: SharedInvoice[],
+  opts: { broadcast?: boolean; error?: boolean; terms?: InvoiceTerms } = {}
+) {
+  const terms = opts.terms ?? mem.get(id)?.terms ?? list.find((i) => i.companyTerms)?.companyTerms;
+  mem.set(id, { list, ready: true, error: !!opts.error, terms });
   try {
     localStorage.setItem(lsKey(id), JSON.stringify(list));
   } catch {
@@ -198,11 +206,16 @@ export function refreshInvoices(id: string): Promise<SharedInvoice[] | null> {
         { cache: 'no-store' }
       );
       if (!res.ok) throw new Error(String(res.status));
-      const json = (await res.json()) as { invoices?: SharedInvoice[] };
+      const json = (await res.json()) as { invoices?: SharedInvoice[]; terms?: InvoiceTerms };
       const list = Array.isArray(json.invoices) ? json.invoices : [];
       const cur = snapshot(id);
-      if (!cur.ready || cur.error || JSON.stringify(cur.list) !== JSON.stringify(list)) {
-        writeCache(id, list);
+      if (
+        !cur.ready ||
+        cur.error ||
+        JSON.stringify(cur.list) !== JSON.stringify(list) ||
+        JSON.stringify(cur.terms) !== JSON.stringify(json.terms)
+      ) {
+        writeCache(id, list, { terms: json.terms });
       }
       return list;
     } catch {
@@ -226,12 +239,17 @@ export async function refreshInvoicesFor(ids: string[]): Promise<void> {
       { cache: 'no-store' }
     );
     if (!res.ok) throw new Error(String(res.status));
-    const json = (await res.json()) as { byCompany?: Record<string, SharedInvoice[]> };
+    const json = (await res.json()) as {
+      byCompany?: Record<string, SharedInvoice[]>;
+      termsByCompany?: Record<string, InvoiceTerms>;
+    };
     for (const id of list) {
       const next = json.byCompany?.[id];
       if (!Array.isArray(next)) continue;
       const cur = snapshot(id);
-      if (!cur.ready || JSON.stringify(cur.list) !== JSON.stringify(next)) writeCache(id, next);
+      const terms = json.termsByCompany?.[id];
+      if (!cur.ready || JSON.stringify(cur.list) !== JSON.stringify(next) || JSON.stringify(cur.terms) !== JSON.stringify(terms))
+        writeCache(id, next, { terms });
     }
   } catch {
     list.forEach(markError);
@@ -291,6 +309,37 @@ export async function runInvoiceOp(
   }
 }
 
+/**
+ * Save a company's payment terms (HeyVacay staff, from Nova). The server
+ * refuses this for customer sessions. Refreshes the invoices so every due date
+ * and late fee is recomputed from the new terms.
+ */
+export async function saveInvoiceTerms(
+  companyId: string,
+  terms: Partial<InvoiceTerms>,
+  actor: InvoiceActor
+): Promise<{ ok: true; terms: InvoiceTerms } | { ok: false; error: string }> {
+  try {
+    const res = await fetch('/api/workspace/invoices', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ companyId, action: 'set_terms', terms, actor }),
+    });
+    const json = (await res.json().catch(() => ({}))) as { terms?: InvoiceTerms; error?: string };
+    if (!res.ok || !json.terms) return { ok: false, error: json.error || 'Couldn’t save the terms.' };
+    const cur = snapshot(companyId);
+    writeCache(
+      companyId,
+      cur.list.map((i) => ({ ...i, companyTerms: json.terms })),
+      { terms: json.terms, broadcast: true }
+    );
+    void refreshInvoices(companyId);
+    return { ok: true, terms: json.terms };
+  } catch {
+    return { ok: false, error: "Couldn't reach HeyVacay — check your connection and try again." };
+  }
+}
+
 /** Load a proof-of-payment file (data URL). Cached in memory. */
 export async function fetchProof(companyId: string, proofId: string): Promise<string | null> {
   const hit = proofCache.get(proofId);
@@ -327,7 +376,13 @@ export function enterpriseSeedAllowed(): boolean {
 export function useCompanyInvoices(
   companyId: string | null | undefined,
   opts: { enabled?: boolean; pollMs?: number; seed?: boolean } = {}
-): { invoices: SharedInvoice[]; ready: boolean; error: boolean; refresh: () => void } {
+): {
+  invoices: SharedInvoice[];
+  ready: boolean;
+  error: boolean;
+  refresh: () => void;
+  terms: InvoiceTerms | undefined;
+} {
   const { enabled = true, pollMs = 5000, seed } = opts;
   const id = enabled && companyId ? companyId : '';
   const subscribe = useCallback(
@@ -356,7 +411,7 @@ export function useCompanyInvoices(
   const refresh = useCallback(() => {
     if (id) void refreshInvoices(id);
   }, [id]);
-  return { invoices: entry.list, ready: entry.ready, error: entry.error, refresh };
+  return { invoices: entry.list, ready: entry.ready, error: entry.error, refresh, terms: entry.terms };
 }
 
 /** Invoices for many companies at once (Nova Invoicing overview). */
@@ -432,8 +487,10 @@ export function usePeriodInvoiceSync(input: {
   bookings: Parameters<typeof buildPeriodInvoices>[0]['bookings'] | undefined;
   userName: (id: string) => string;
   billTo: InvoiceBillTo;
+  /** Company payment terms (the server rebuilds the invoice with them anyway). */
+  terms?: InvoiceTerms;
 }) {
-  const { companyId, enabled, ready, invoices, bookings, userName, billTo } = input;
+  const { companyId, enabled, ready, invoices, bookings, userName, billTo, terms } = input;
   const billKey = JSON.stringify(billTo);
   useEffect(() => {
     if (!enabled || !ready || !companyId || !bookings) return;
@@ -443,6 +500,7 @@ export function usePeriodInvoiceSync(input: {
       userName,
       billTo: JSON.parse(billKey) as InvoiceBillTo,
       nowIso: new Date().toISOString(),
+      terms,
     });
     const todo = desired.filter((d) => {
       const cur = invoices.find((i) => i.id === d.id);
@@ -462,5 +520,5 @@ export function usePeriodInvoiceSync(input: {
       }
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [enabled, ready, companyId, bookings, invoices, billKey]);
+  }, [enabled, ready, companyId, bookings, invoices, billKey, terms]);
 }

@@ -7,6 +7,7 @@ import { Avatar, Button, Card, EmptyState, PageHeader, cn } from '@/components/a
 import { Download } from 'lucide-react';
 import { Check, Receipt, Shield, Sparkles, Wallet } from '@/components/icons';
 import { dateRange, money, money2, shortDate } from '@/lib/format';
+import { expenseAmountLabel, fxAmountTitle, fxRateLabel } from '@/lib/fx';
 import type { Expense } from '@/lib/types';
 import {
   budgetSnapshot,
@@ -337,13 +338,22 @@ export function ExpenseReview({ id }: { id: string }) {
                 {e.note && <p className="mt-2 text-sm text-slate-600">{e.note}</p>}
               </div>
               <div className="shrink-0 sm:text-right">
-                <p className="font-display text-3xl font-extrabold tabular-nums text-slate-900">
-                  {money2(e.amount)}
+                <p
+                  className="font-display text-3xl font-extrabold tabular-nums text-slate-900"
+                  title={fxAmountTitle(e)}
+                >
+                  {expenseAmountLabel(e, state.company.currency)}
                 </p>
+                {e.fx && e.originalAmount != null && (
+                  <p className={cn('text-xs', e.fx.estimated ? 'font-semibold text-amber-700' : 'text-slate-400')}>
+                    {fxRateLabel(e.fx)}
+                    {e.fx.estimated ? ' — confirm the amount before approving' : ''}
+                  </p>
+                )}
                 {items.length > 0 && (
                   <p className="text-xs text-slate-400">
                     {items.length} item{items.length === 1 ? '' : 's'}
-                    {e.currency ? ` · ${e.currency}` : ''}
+                    {e.currency ? ` · in ${e.currency}` : ''}
                   </p>
                 )}
               </div>
@@ -367,7 +377,7 @@ export function ExpenseReview({ id }: { id: string }) {
           {/* items */}
           <Card>
             <h3 className="mb-3 font-display text-lg font-bold text-slate-900">Itemized receipt</h3>
-            <ExpenseItemsView e={e} />
+            <ExpenseItemsView e={e} companyCurrency={state.company.currency} />
           </Card>
 
           {/* receipt */}

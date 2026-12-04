@@ -13,10 +13,22 @@ import {
   isoDate,
   sumLines,
   type InvoiceLineItem,
+  type InvoiceTerms,
   type SharedInvoice,
 } from './sharedInvoices';
 
 export const DEMO_INVOICE_COMPANIES = new Set(['co_northwind']);
+
+/** The demo company's "signed contract" terms: Net 30, overdue amounts accrue
+ *  1.5% per 30 days (the MSA's interest clause). Real companies get NO late
+ *  fee until HeyVacay staff enter their contract's terms in Nova. */
+export const DEMO_INVOICE_TERMS: InvoiceTerms = {
+  dueDays: 30,
+  lateFeePct: 1.5,
+  lateFeeInterval: 'month',
+  graceDays: 0,
+  note: 'Demo contract — 1.5% per month on overdue amounts',
+};
 
 type L = Omit<InvoiceLineItem, 'id' | 'quantity' | 'unitAmount' | 'amount'> & { amount: number };
 
@@ -101,7 +113,7 @@ export function buildDemoInvoices(
     return {
       companyId,
       billTo,
-      terms: 'Net 10',
+      terms: 'Net 30',
       subtotal: total,
       total,
       reports: [],
@@ -128,7 +140,7 @@ export function buildDemoInvoices(
     kind: 'period',
     ...p1,
     number: `HV-${p1.period.replace('-', '')}`,
-    issued: addDaysISO(T, -95),
+    issued: addDaysISO(T, -115),
     due: addDaysISO(T, -85),
     lines: lines('d1', [
       { category: 'Flight', description: 'AUS → ORD · United · Economy', traveler: 'Nadia Khan', department: 'Finance', startDate: addDaysISO(T, -128), endDate: addDaysISO(T, -125), amount: 486 },
@@ -155,7 +167,7 @@ export function buildDemoInvoices(
     kind: 'period',
     ...p2,
     number: `HV-${p2.period.replace('-', '')}`,
-    issued: addDaysISO(T, -64),
+    issued: addDaysISO(T, -84),
     due: addDaysISO(T, -54),
     lines: lines('d2', [
       { category: 'Flight', description: 'JFK → LHR · Delta · Premium economy', traveler: 'Marcus Bell', department: 'Sales', startDate: addDaysISO(T, -80), endDate: addDaysISO(T, -73), amount: 1684 },
@@ -231,7 +243,7 @@ export function buildDemoInvoices(
     kind: 'period',
     ...p5,
     number: `HV-${p5.period.replace('-', '')}`,
-    issued: addDaysISO(T, -26),
+    issued: addDaysISO(T, -46),
     due: addDaysISO(T, -16),
     lines: lines('d5', [
       { category: 'Flight', description: 'SFO → JFK · United · Economy', traveler: 'Marcus Bell', department: 'Sales', startDate: addDaysISO(T, -48), endDate: addDaysISO(T, -45), amount: 716 },
@@ -293,7 +305,7 @@ export function buildDemoInvoices(
     ...p7,
     number: `HV-${p7.period.replace('-', '')}`,
     issued: addDaysISO(T, -2),
-    due: addDaysISO(T, 8),
+    due: addDaysISO(T, 28),
     lines: lines('d7', [
       { category: 'Flight', description: 'SEA → AUS · Alaska · Economy', traveler: 'Priya Shah', department: 'Engineering', startDate: addDaysISO(T, 9), endDate: addDaysISO(T, 12), amount: 423 },
       { category: 'Flight', description: 'JFK → LHR · Delta · Economy', traveler: 'Leo Fontaine', department: 'Engineering', startDate: addDaysISO(T, 24), endDate: addDaysISO(T, 30), amount: 1003 },

@@ -18,6 +18,9 @@ import {
   type AllocationTrim,
   type OverrunCheck,
 } from '@/lib/budgetAllocation';
+import { companyTimeZone } from '@/lib/dates';
+import { budgetWindow } from '@/lib/budgetPeriod';
+import type { Budget } from '@/lib/types';
 
 /** A budget save waiting on the over-allocation prompt. */
 interface PendingSave {
@@ -31,12 +34,15 @@ function BudgetRow({
   label,
   limit,
   spent,
+  period,
   onSave,
 }: {
   id: string;
   label: string;
   limit: number;
   spent: number;
+  /** The budget period the spend covers, e.g. "2026" or "November 2026". */
+  period: string;
   onSave: (id: string, limit: number) => void;
 }) {
   const [editing, setEditing] = useState(false);
@@ -55,7 +61,7 @@ function BudgetRow({
         <div>
           <p className="font-medium text-slate-800">{label}</p>
           <p className="text-xs text-slate-400">
-            {money(spent)} spent ·{' '}
+            {money(spent)} spent in {period} ·{' '}
             {unset ? 'no budget set yet' : `${pct(spent / limit)} of budget`}
           </p>
         </div>
@@ -124,6 +130,10 @@ export default function BudgetsPage() {
 
   const company = state.budgets.find((b) => b.scope === 'company');
   const companyLimit = company?.limit ?? 0;
+  // Spend is counted per budget period (company time zone), never all-time.
+  const tz = companyTimeZone(state.company);
+  const periodLabel = (p: Budget['period'] | undefined) => budgetWindow(p ?? 'year', Date.now(), tz).label;
+  const companyPeriod = periodLabel(company?.period);
 
   // Departments with active people, plus any department that already has a
   // budget (e.g. one whose only member is still invited) — otherwise that budget
@@ -234,7 +244,7 @@ export default function BudgetsPage() {
         <StatCard
           label="Committed"
           value={money(companySpend)}
-          sub={`${pct(companyLimit > 0 ? companySpend / companyLimit : 0)} used`}
+          sub={`${companyPeriod} · ${pct(companyLimit > 0 ? companySpend / companyLimit : 0)} used`}
         />
         <StatCard
           accent
@@ -256,13 +266,14 @@ export default function BudgetsPage() {
                 label={company.label}
                 limit={company.limit}
                 spent={companySpend}
+                period={companyPeriod}
                 onSave={saveCompany}
               />
             </div>
           ) : (
             <div className="py-3">
               <p className="text-sm text-slate-500">
-                {money(companySpend)} spent of {money(companyLimit)} ·{' '}
+                {money(companySpend)} spent in {companyPeriod} of {money(companyLimit)} ·{' '}
                 {pct(companyLimit > 0 ? companySpend / companyLimit : 0)}
               </p>
               <div className="mt-2">
@@ -292,6 +303,7 @@ export default function BudgetsPage() {
                 label={d}
                 limit={b?.limit ?? 0}
                 spent={spentForScope('department', d)}
+                period={periodLabel(b?.period)}
                 onSave={(_id, limit) => saveDept(d, limit)}
               />
             );
@@ -317,6 +329,7 @@ export default function BudgetsPage() {
                 label={`${u.name} · ${u.department}`}
                 limit={b?.limit ?? 0}
                 spent={spentForScope('employee', u.id)}
+                period={periodLabel(b?.period)}
                 onSave={(_id, limit) => saveEmployee(u.id, u.name, u.department, limit)}
               />
             );

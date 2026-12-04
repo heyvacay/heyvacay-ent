@@ -12,6 +12,9 @@ import {
   type CancellationReason,
 } from '@/lib/novaBookings';
 import { useStore } from '@/lib/store';
+import { isDemoCompany } from '@/lib/tenantGuard';
+import { companyTimeZone } from '@/lib/dates';
+import { realBookings } from '@/lib/novaBookings';
 import { money, shortDate } from '@/lib/format';
 import { refundQuote, refundTimeline, type RefundQuote } from '@/lib/cancellation';
 
@@ -69,11 +72,19 @@ export default function NovaSupport() {
             companyName: state.company.name,
             userName: b.guestName || u?.name || 'Traveler',
             userEmail: u?.email || '',
+            timeZone: companyTimeZone(state.company),
           });
         }),
-    [state.bookings, state.company.name, userById]
+    [state.bookings, state.company, userById]
   );
-  const bookings = useMemo(() => [...entRows, ...novaLedger], [entRows, novaLedger]);
+  // The generated ledger is SAMPLE data: shown (labelled) only when switched
+  // on — by default in the demo workspace — and never counted in totals.
+  const [sampleChoice, setShowSamples] = useState<boolean | null>(null);
+  const showSamples = sampleChoice ?? isDemoCompany(state.company.id);
+  const bookings = useMemo(
+    () => (showSamples ? [...entRows, ...novaLedger] : entRows),
+    [entRows, novaLedger, showSamples]
+  );
 
   // Cancel routes to the right store: enterprise rows (ent_*) cancel the real
   // workspace trip; demo ledger rows use Nova's own cancel.
@@ -101,14 +112,17 @@ export default function NovaSupport() {
     [bookings]
   );
 
+  // Totals come from REAL bookings only — sample rows never count.
   const stats = useMemo(() => {
-    const confirmed = bookings.filter((b) => b.status === 'confirmed' || b.status === 'modified');
+    const real = realBookings(bookings);
+    const confirmed = real.filter((b) => b.status === 'confirmed' || b.status === 'modified');
     return {
-      total: bookings.length,
+      total: real.length,
       confirmed: confirmed.length,
       commission: confirmed.reduce((s, b) => s + b.commissionAmount, 0),
       revenue: confirmed.reduce((s, b) => s + b.totalAmount, 0),
-      openRequests: bookings.filter((b) => b.userRequest && !b.userRequestCompleted).length,
+      openRequests: real.filter((b) => b.userRequest && !b.userRequestCompleted).length,
+      samples: bookings.length - real.length,
     };
   }, [bookings]);
 
@@ -144,6 +158,16 @@ export default function NovaSupport() {
         <Stat label="Commission (confirmed)" value={money(stats.commission)} tone="brand" />
         <Stat label="Open requests" value={String(stats.openRequests)} tone="amber" />
       </div>
+      <label className="mt-3 flex items-center gap-2 text-xs text-muted">
+        <input
+          type="checkbox"
+          checked={showSamples}
+          onChange={(e) => setShowSamples(e.target.checked)}
+          className="h-3.5 w-3.5 rounded border-line"
+        />
+        Show sample bookings ({novaLedger.length}) — generated demo data, labelled “Sample” and never
+        counted in totals{stats.samples ? ` (${stats.samples} shown, excluded above)` : ''}.
+      </label>
 
       {/* tabs */}
       <div className="mt-6 inline-flex gap-1 rounded-lg border border-line bg-navy p-1">
@@ -285,7 +309,14 @@ export default function NovaSupport() {
                       </>
                     ) : (
                       <>
-                        <Td className="font-medium text-white">#{b.bookingRef}</Td>
+                        <Td className="font-medium text-white">
+                          #{b.bookingRef}
+                          {b.sample && (
+                            <span className="ml-1.5 rounded bg-white/10 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-muted">
+                              Sample
+                            </span>
+                          )}
+                        </Td>
                         <Td>
                           <p className="font-medium text-white">{b.hotelName}</p>
                           <p className="text-xs text-muted">{b.regionName}</p>

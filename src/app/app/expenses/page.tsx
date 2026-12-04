@@ -10,6 +10,7 @@ import { ACCOUNTING_IDS } from '@/lib/seed';
 import { Calendar, Check, Globe, Receipt, Shield, Sparkles } from '@/components/icons';
 import type { ExpenseCategory, ExpenseDraft, ExpenseDraftData, ExpensePreApproval } from '@/lib/types';
 import { parseAmount } from '@/lib/expenseRules';
+import { formatMoney } from '@/lib/fx';
 import { ExpenseEditor, type EditorSubmitResult } from '@/components/app/expenses/ExpenseEditor';
 import { ExpenseList } from '@/components/app/expenses/ExpenseList';
 import { ExpensePolicyGuide } from '@/components/app/expenses/ExpensePolicyGuide';
@@ -249,7 +250,11 @@ export default function ExpensesPage() {
                   <div className="min-w-0 text-sm">
                     <p className="truncate font-semibold text-slate-800">
                       {d.data.merchant || 'Untitled expense'}
-                      {amt > 0 && <span className="ml-2 font-normal text-slate-500">{money2(amt)}</span>}
+                      {amt > 0 && (
+                        <span className="ml-2 font-normal text-slate-500">
+                          {formatMoney(amt, d.data.currency || state.company.currency || 'USD')}
+                        </span>
+                      )}
                     </p>
                     <p className="text-xs text-slate-400">
                       {d.data.category}

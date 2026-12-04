@@ -1,5 +1,6 @@
 'use client';
 
+import { periodPhrase } from '@/lib/budgetPeriod';
 import { OfferBanner } from '@/components/app/OfferBanner';
 import { useMemo, useState } from 'react';
 import { useStore } from '@/lib/store';
@@ -79,7 +80,7 @@ export default function AdminDashboard() {
 
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <StatCard
-          label="Spend this year"
+          label={`Spend ${periodPhrase(state.budgets.find((b) => b.scope === 'company')?.period)}`}
           value={money(companySpend)}
           sub={`of ${money(companyBudget)} budget`}
         />

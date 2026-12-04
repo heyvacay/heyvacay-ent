@@ -1,13 +1,16 @@
 'use client';
 
 import { CitySelect } from '@/components/app/CitySelect';
-import { MoneyInput } from '@/components/app/MoneyInput';
+import { MoneyInput, NumberField } from '@/components/app/MoneyInput';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useStore } from '@/lib/store';
 import { Button, Field, Input, Select, cn } from '@/components/app/ui';
 import { Check, Shield, Sparkles } from '@/components/icons';
 import { money, money2, shortDate, todayISO, uid } from '@/lib/format';
 import { compressImageDataUrl } from '@/lib/imageCompress';
+import { companyHeaders } from '@/lib/companyContext';
+import { COMMON_CURRENCIES, formatMoney, fxRateLabel, normCurrency } from '@/lib/fx';
+import type { FxRate } from '@/lib/types';
 import type { ExpenseAutoApproval, ExpenseCategory, ExpenseDraft, ExpenseDraftData } from '@/lib/types';
 import {
   EXPENSE_CATEGORIES,
@@ -109,6 +112,33 @@ export function ExpenseEditor({
     ...(draft?.data ?? initial ?? {}),
   }));
   const set = (p: Partial<ExpenseDraftData>) => setData((d) => ({ ...d, ...p }));
+  const homeCurrency = normCurrency(state.company.currency) || 'USD';
+  const receiptCurrency = normCurrency(data.currency) || homeCurrency;
+  const foreign = receiptCurrency !== homeCurrency;
+
+  // Foreign receipt → fetch a rate (live when reachable, else an estimate).
+  const [fxError, setFxError] = useState<string | null>(null);
+  useEffect(() => {
+    if (!foreign) return;
+    const fx = data.fx;
+    if (fx && fx.from === receiptCurrency && fx.to === homeCurrency && !fx.estimated) return;
+    let cancelled = false;
+    setFxError(null);
+    fetch(`/api/fx?from=${receiptCurrency}&to=${homeCurrency}`)
+      .then((r) => r.json().then((j) => ({ ok: r.ok, j: j as { fx?: FxRate; error?: string } })))
+      .then(({ ok, j }) => {
+        if (cancelled) return;
+        if (ok && j.fx && j.fx.rate > 0) set({ fx: j.fx });
+        else setFxError(j.error || `We can't convert ${receiptCurrency} right now.`);
+      })
+      .catch(() => {
+        if (!cancelled) setFxError('Couldn’t reach the exchange-rate service — using an estimated rate.');
+      });
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [foreign, receiptCurrency, homeCurrency]);
 
   // The bill total follows the items until the user types one (or a scan reads it).
   const [amountTouched, setAmountTouched] = useState(() => !!draft?.data.amount || data.source === 'scan');
@@ -183,7 +213,7 @@ export function ExpenseEditor({
     try {
       const res: ScanResponse = await fetch('/api/expenses/scan', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...companyHeaders() },
         body: JSON.stringify({ image: raw, filename: file.name }),
       }).then((r) => r.json());
       if (res.lowConfidence) {
@@ -212,6 +242,7 @@ export function ExpenseEditor({
           )
         : [];
       const total = live ? (res.total ?? res.amount) : undefined;
+      const scannedCurrency = live && res.currency ? normCurrency(res.currency) : undefined;
       if (live && total) setAmountTouched(true);
       setData((d) => ({
         ...d,
@@ -231,7 +262,8 @@ export function ExpenseEditor({
         tip: live && res.tip ? String(round2(res.tip)) : d.tip,
         adjustments: live && res.adjustments ? String(round2(res.adjustments)) : d.adjustments,
         receiptSubtotal: live && res.subtotal != null ? res.subtotal : undefined,
-        currency: live ? res.currency : d.currency,
+        currency: scannedCurrency ?? d.currency,
+        fx: scannedCurrency && scannedCurrency !== normCurrency(d.currency) ? undefined : d.fx,
       }));
       setScanInfo({
         source: res.source ?? 'demo',
@@ -250,11 +282,16 @@ export function ExpenseEditor({
 
   /* ---------------- derived ---------------- */
   const scanned = data.source === 'scan';
-  const mustItemize = !scanned && itemizationRequired(settings, round2(parseAmount(data.amount)));
+  // Policy thresholds are in the company currency, so compare the converted total.
+  const homeTotal = useMemo(
+    () => draftToExpense({ ...data, itemize: false }, activeUser.id, 'draft', homeCurrency).amount,
+    [data, activeUser.id, homeCurrency]
+  );
+  const mustItemize = !scanned && itemizationRequired(settings, homeTotal);
   const showItems = scanned || mustItemize || data.itemize;
   const preview = useMemo(
-    () => draftToExpense({ ...data, itemize: showItems }, activeUser.id),
-    [data, showItems, activeUser.id]
+    () => draftToExpense({ ...data, itemize: showItems }, activeUser.id, 'draft', homeCurrency),
+    [data, showItems, activeUser.id, homeCurrency]
   );
   const ev = useMemo(() => evaluateExpenseFull(preview, state), [preview, state]);
   const needs = useMemo(
@@ -438,21 +475,74 @@ export function ExpenseEditor({
             hint={
               showItems && !amountTouched
                 ? 'Calculated from the items below — type to override.'
-                : data.currency && data.currency !== 'USD'
-                  ? `Receipt currency: ${data.currency}`
+                : foreign
+                  ? `As printed on the receipt, in ${receiptCurrency}.`
                   : undefined
             }
           >
-            <MoneyInput
-              decimals
-              value={data.amount === '' ? '' : parseAmount(data.amount)}
-              onValueChange={(n) => {
-                setAmountTouched(true);
-                set({ amount: n === undefined ? '' : String(n) });
-              }}
-              placeholder="0.00"
-              className="font-semibold"
-            />
+            <div className="flex gap-2">
+              <Select
+                aria-label="Receipt currency"
+                value={receiptCurrency}
+                onChange={(e) => {
+                  const c = normCurrency(e.target.value);
+                  set({ currency: c === homeCurrency ? undefined : c, fx: undefined });
+                }}
+                className="w-24 shrink-0"
+              >
+                {[homeCurrency, ...COMMON_CURRENCIES.filter((c) => c !== homeCurrency)].map((c) => (
+                  <option key={c} value={c}>
+                    {c}
+                  </option>
+                ))}
+              </Select>
+              {foreign ? (
+                <NumberField
+                  decimals
+                  prefix={formatMoney(0, receiptCurrency).replace(/[\d.,\s]/g, '') || receiptCurrency}
+                  value={data.amount === '' ? '' : parseAmount(data.amount)}
+                  onValueChange={(n) => {
+                    setAmountTouched(true);
+                    set({ amount: n === undefined ? '' : String(n) });
+                  }}
+                  placeholder="0"
+                  className="font-semibold"
+                  wrapperClassName="min-w-0 flex-1"
+                />
+              ) : (
+                <MoneyInput
+                  decimals
+                  value={data.amount === '' ? '' : parseAmount(data.amount)}
+                  onValueChange={(n) => {
+                    setAmountTouched(true);
+                    set({ amount: n === undefined ? '' : String(n) });
+                  }}
+                  placeholder="0.00"
+                  className="font-semibold"
+                  wrapperClassName="min-w-0 flex-1"
+                />
+              )}
+            </div>
+            {foreign && (
+              <p
+                className={cn(
+                  'mt-1.5 text-xs',
+                  preview.fx?.estimated || !preview.fx ? 'text-amber-700' : 'text-slate-500'
+                )}
+                data-testid="fx-conversion"
+              >
+                {preview.fx ? (
+                  <>
+                    {formatMoney(parseAmount(data.amount), receiptCurrency)}{' '}
+                    <span className="font-semibold">(≈ {formatMoney(preview.amount, homeCurrency)})</span> ·{' '}
+                    {fxRateLabel(preview.fx)}
+                    {preview.fx.estimated && ' — a manager will confirm the amount, so it won’t auto-approve.'}
+                  </>
+                ) : (
+                  fxError || `Looking up the ${receiptCurrency} rate…`
+                )}
+              </p>
+            )}
           </Field>
           <Field label="Category">
             <Select

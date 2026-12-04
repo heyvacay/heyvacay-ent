@@ -10,9 +10,12 @@ import type {
   ExpensePreApproval,
   ExpenseSettings,
   PerDiem,
-} from '@/lib/types';
-import { evaluateExpense, type ExpensePolicyResult } from '@/lib/expensePolicy';
-import { money, money2, uid } from '@/lib/format';
+} from './types';
+import { evaluateExpense, type ExpensePolicyResult } from './expensePolicy';
+import { money, money2, uid } from './format';
+import { companyTimeZone, dayKey } from './dates';
+import { budgetWindow, spendInWindow } from './budgetPeriod';
+import { convertAmount, fallbackRate, formatMoney, normCurrency } from './fx';
 
 /**
  * The expense rule engine: itemization + reconciliation, explanation rules,
@@ -124,6 +127,16 @@ export interface Reconciliation {
   message?: string;
 }
 
+/** A foreign-currency expense: items/tax/tip are in `currency`, `amount` is converted. */
+const isConverted = (e: { currency?: string; originalAmount?: number }) =>
+  !!e.currency && e.originalAmount != null;
+
+/** Company-currency units per receipt-currency unit (1 when not converted). */
+function receiptRate(e: { currency?: string; originalAmount?: number; fx?: { rate: number } }): number {
+  if (!isConverted(e)) return 1;
+  return e.fx && e.fx.rate > 0 ? e.fx.rate : 1;
+}
+
 export function reconcile(e: {
   lineItems?: ExpenseLineItem[];
   tax?: number;
@@ -131,6 +144,9 @@ export function reconcile(e: {
   adjustments?: number;
   amount: number;
   receiptSubtotal?: number;
+  /** Foreign receipts reconcile in the receipt currency (see Expense.currency). */
+  currency?: string;
+  originalAmount?: number;
 }): Reconciliation {
   const items = (e.lineItems ?? []).filter(isFilledLine);
   const sum = itemsSum(items);
@@ -138,7 +154,9 @@ export function reconcile(e: {
   const tip = round2(e.tip ?? 0);
   const adjustments = round2(e.adjustments ?? 0);
   const computed = round2(sum + tax + tip + adjustments);
-  const total = round2(e.amount);
+  // Items are in the receipt's currency, so compare them with the receipt total.
+  const total = round2(isConverted(e) ? (e.originalAmount as number) : e.amount);
+  const cur = isConverted(e) ? (e.currency as string) : 'USD';
   const diff = round2(total - computed);
   const hasItems = items.length > 0;
   const ok = !hasItems || Math.abs(diff) <= RECONCILE_TOLERANCE;
@@ -147,8 +165,8 @@ export function reconcile(e: {
   if (!ok) {
     message =
       diff > 0
-        ? `Items don’t add up to the total — ${money2(diff)} is unaccounted for. Check each price, tax and tip.`
-        : `Items don’t add up to the total — they come to ${money2(-diff)} more than the bill. Check each price, tax and tip.`;
+        ? `Items don’t add up to the total — ${formatMoney(diff, cur)} is unaccounted for. Check each price, tax and tip.`
+        : `Items don’t add up to the total — they come to ${formatMoney(-diff, cur)} more than the bill. Check each price, tax and tip.`;
   }
   return { hasItems, itemsSum: sum, tax, tip, adjustments, computed, total, diff, ok, subtotalDiff, message };
 }
@@ -273,7 +291,7 @@ export interface ExplanationNeeds {
 }
 
 export function explanationNeeds(
-  e: Pick<Expense, 'amount' | 'category' | 'lineItems'>,
+  e: Pick<Expense, 'amount' | 'category' | 'lineItems'> & Partial<Pick<Expense, 'currency' | 'originalAmount' | 'fx'>>,
   settings: ExpenseSettings,
   policyStatus: ExpensePolicyResult['status']
 ): ExplanationNeeds {
@@ -286,7 +304,9 @@ export function explanationNeeds(
   if (r.itemOver != null) {
     // "An item over $100" is about the item's price, not 3 × $40 on one line.
     for (const li of e.lineItems ?? []) {
-      const price = li.quantity > 0 ? Number(li.unitPrice) || 0 : Number(li.total) || 0;
+      const raw = li.quantity > 0 ? Number(li.unitPrice) || 0 : Number(li.total) || 0;
+      // Lines are in the receipt currency; the threshold is in company currency.
+      const price = raw * receiptRate(e);
       if (price > r.itemOver) items[li.id] = `items over ${money(r.itemOver)}`;
     }
   }
@@ -313,7 +333,9 @@ export function submitBlockers(
   const ev = evaluateExpenseFull(e, state);
   const out: string[] = [];
   if (!e.merchant.trim()) out.push('Add the merchant.');
-  if (!(e.amount > 0)) out.push('Add the bill total.');
+  if (e.currency && e.originalAmount != null && !(e.fx && e.fx.rate > 0)) {
+    out.push(`We can’t convert ${e.currency} yet — enter the bill total in your company currency instead.`);
+  } else if (!(e.amount > 0)) out.push('Add the bill total.');
   const filled = (e.lineItems ?? []).filter(isFilledLine);
   if (opts.manual && itemizationRequired(settings, e.amount) && filled.length === 0) {
     out.push('Your company requires every item to be listed — add the items on this bill.');
@@ -421,6 +443,15 @@ export function autoApproveLimit(
   return cp.rule?.autoApproveUpTo ?? catMax ?? a.maxAmount;
 }
 
+/** Why a foreign-currency expense must be reviewed by a person (null = fine). */
+export function fxAutoApprovalBlock(e: Pick<Expense, 'currency' | 'originalAmount' | 'fx'>): string | null {
+  if (!isConverted(e)) return null;
+  const c = normCurrency(e.currency);
+  if (!e.fx || !(e.fx.rate > 0)) return `No exchange rate for ${c} — a manager must confirm the amount.`;
+  if (e.fx.estimated) return `Paid in ${c} and converted at an estimated rate — a manager must confirm the amount.`;
+  return null;
+}
+
 /** Decide whether a just-submitted expense is approved automatically. */
 export function decideAutoApproval(
   e: Expense,
@@ -429,10 +460,13 @@ export function decideAutoApproval(
 ): AutoApprovalDecision {
   const settings = getExpenseSettings(state);
   const ev = evaluateExpenseFull(e, state);
+  // A foreign receipt converted at an estimated (or unknown) rate is NEVER
+  // auto-approved — a manager confirms the real amount.
+  const fxWhy = fxAutoApprovalBlock(e);
 
   // 1) A manager already said yes in advance.
   const pa = findPreApprovalMatch(e, state.expensePreApprovals, settings);
-  if (pa && ev.recon.ok) {
+  if (pa && ev.recon.ok && !fxWhy) {
     return {
       approval: {
         kind: 'pre_approval',
@@ -456,6 +490,7 @@ export function decideAutoApproval(
   if (ev.status !== 'in') why.push('It has policy flags.');
   if (a.requireReceipt && !e.hasReceipt) why.push('No receipt attached.');
   if (!ev.recon.ok) why.push('Items don’t add up to the total.');
+  if (fxWhy) why.push(fxWhy);
   if (why.length === 0 && limit != null) {
     const cityRule = cityPolicyFor(settings, e.city).rule;
     const scope =
@@ -502,8 +537,9 @@ export interface BudgetSnapshot {
 
 /** Budget for an employee (their own, else their department's), trips + expenses. */
 export function budgetSnapshot(
-  state: Pick<AppState, 'budgets' | 'bookings' | 'expenses' | 'users'>,
-  userId: string
+  state: Pick<AppState, 'budgets' | 'bookings' | 'expenses' | 'users'> & Partial<Pick<AppState, 'company'>>,
+  userId: string,
+  now: Date | number = Date.now()
 ): BudgetSnapshot | null {
   const user = state.users.find((u) => u.id === userId);
   const emp = state.budgets.find((b) => b.scope === 'employee' && b.refId === userId);
@@ -514,20 +550,26 @@ export function budgetSnapshot(
   if (!budget) return null;
   const inScope = (uid2: string) =>
     emp ? uid2 === userId : state.users.find((u) => u.id === uid2)?.department === user?.department;
-  const tripSpend = state.bookings
-    .filter(
-      (b) => b.status !== 'cancelled' && (emp ? b.travelerId === userId : b.department === user?.department)
-    )
-    .reduce((s, b) => s + b.price, 0);
+  // Only the budget's current period counts (company time zone): trips by
+  // booking date, expenses by the date on the receipt.
+  const tz = companyTimeZone(state.company);
+  const win = budgetWindow(budget.period, now, tz);
+  const tripSpend = emp
+    ? spendInWindow(state.bookings, 'employee', userId, win, tz)
+    : spendInWindow(state.bookings, 'department', user?.department ?? null, win, tz);
   const expenseSpend = state.expenses
     .filter((x) => (x.status === 'approved' || x.status === 'reimbursed') && inScope(x.userId))
+    .filter((x) => {
+      const d = dayKey(x.date, tz);
+      return !!d && d >= win.start && d < win.end;
+    })
     .reduce((s, x) => s + x.amount, 0);
   const used = round2(tripSpend + expenseSpend);
   return {
     budget,
     label: emp
-      ? `${user?.name ?? 'Employee'} — ${budget.period}ly budget`
-      : `${budget.label} department — ${budget.period}ly budget`,
+      ? `${user?.name ?? 'Employee'} — ${budget.period}ly budget (${win.label})`
+      : `${budget.label} department — ${budget.period}ly budget (${win.label})`,
     limit: budget.limit,
     tripSpend,
     expenseSpend: round2(expenseSpend),
@@ -563,9 +605,25 @@ export function emptyDraftData(today: string): ExpenseDraftData {
 }
 
 /** Build the Expense a draft would submit as (used for live policy checks too). */
-export function draftToExpense(d: ExpenseDraftData, userId: string, id = 'draft'): Expense {
+export function draftToExpense(
+  d: ExpenseDraftData,
+  userId: string,
+  id = 'draft',
+  companyCurrency = 'USD'
+): Expense {
   const items = d.itemize || d.source === 'scan' ? d.lineItems.filter(isFilledLine) : [];
-  const amount = round2(parseAmount(d.amount));
+  const entered = round2(parseAmount(d.amount));
+  // A receipt in another currency keeps its own amount and is converted to the
+  // company currency (live rate when we have one, else an estimate).
+  const home = normCurrency(companyCurrency) || 'USD';
+  const cur = normCurrency(d.currency);
+  const foreign = !!cur && cur !== home;
+  const fx = foreign
+    ? d.fx && normCurrency(d.fx.from) === cur && normCurrency(d.fx.to) === home && d.fx.rate > 0
+      ? d.fx
+      : fallbackRate(cur, home) ?? undefined
+    : undefined;
+  const amount = foreign ? (fx ? convertAmount(entered, fx) : 0) : entered;
   return {
     id,
     userId,
@@ -594,7 +652,9 @@ export function draftToExpense(d: ExpenseDraftData, userId: string, id = 'draft'
     tip: items.length && parseAmount(d.tip) ? round2(parseAmount(d.tip)) : undefined,
     adjustments: items.length && parseAmount(d.adjustments) ? round2(parseAmount(d.adjustments)) : undefined,
     receiptSubtotal: d.receiptSubtotal,
-    currency: d.currency && d.currency !== 'USD' ? d.currency : undefined,
+    currency: foreign ? cur : undefined,
+    originalAmount: foreign ? entered : undefined,
+    fx,
     source: d.source,
     scanSource: d.scanSource,
     scanConfidence: d.scanConfidence,
