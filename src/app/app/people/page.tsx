@@ -14,9 +14,10 @@ import {
 } from '@/components/app/ui';
 import { money } from '@/lib/format';
 import type { Role } from '@/lib/types';
+import { DomainJoinCard } from '@/components/app/DomainJoinCard';
 
 export default function PeoplePage() {
-  const { state, inviteUser, updateUser, spentForScope, fullAccess, userHasFullAccess, directReportIds, isSuperAdmin } =
+  const { state, role: viewerRole, inviteUser, updateUser, spentForScope, fullAccess, userHasFullAccess, directReportIds, isSuperAdmin } =
     useStore();
   const [open, setOpen] = useState(false);
   const [edit, setEdit] = useState<{
@@ -75,6 +76,8 @@ export default function PeoplePage() {
           </Button>
         }
       />
+
+      {viewerRole === 'admin' && <DomainJoinCard />}
 
       {open && (
         <Card className="mb-6">

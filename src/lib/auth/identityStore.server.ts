@@ -53,6 +53,9 @@ export interface Identity {
    *  epoch-ms is rejected by getSession. Bumped on deactivation, "sign out
    *  everywhere", password change and password reset. */
   sessionsValidAfter?: number;
+  /** Set by /api/auth/join until the email is verified: the profile to add to
+   *  the company's member list once /api/auth/verify confirms the code. */
+  pendingJoin?: { name: string; title?: string; department?: string; via: 'invite' | 'domain' };
   createdAt: string;
   updatedAt: string;
 }

@@ -24,6 +24,8 @@ interface AuthResult {
   email?: string;
   account?: AuthAccount;
   authenticated?: boolean;
+  companyName?: string;
+  noCompany?: boolean;
 }
 
 async function post(path: string, body: unknown): Promise<AuthResult> {
@@ -51,6 +53,33 @@ export const authRegister = (b: {
   userId?: string;
   role?: string;
 }) => post('/api/auth/register', b);
+
+/** Employee sign-up: join an existing company (invite or self-join domain). */
+export const authJoin = (b: {
+  email: string;
+  password: string;
+  firstName: string;
+  lastName: string;
+  title?: string;
+  department?: string;
+  company?: string;
+}) => post('/api/auth/join', b);
+
+/** Which company (if any) this work email would join. */
+export async function authJoinLookup(
+  email: string,
+  company?: string,
+): Promise<{ company: { name: string; via: 'invite' | 'domain' } | null; freeMail?: boolean }> {
+  try {
+    const q = new URLSearchParams({ email });
+    if (company) q.set('company', company);
+    const res = await fetch(`/api/auth/join?${q.toString()}`, { cache: 'no-store' });
+    if (!res.ok) return { company: null };
+    return await res.json();
+  } catch {
+    return { company: null };
+  }
+}
 
 export const authVerify = (email: string, code: string) =>
   post('/api/auth/verify', { email, code });

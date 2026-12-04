@@ -3,6 +3,7 @@ import { loadWorkspace, saveWorkspace } from '@/lib/workspaceStore.server';
 import type { AppState } from '@/lib/types';
 import { requireAccess } from '@/lib/auth/tenant.server';
 import { redactWorkspace, sanitizeIncomingWorkspace } from '@/lib/workspaceSecrets.server';
+import { syncDomainClaims } from '@/lib/auth/domainJoin.server';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -54,7 +55,19 @@ export async function POST(req: Request) {
   try {
     const stored = await loadWorkspace(companyId).catch(() => null);
     const state = await sanitizeIncomingWorkspace(companyId, body.state, stored?.state ?? null, access.actor);
+    // People are never deleted (only deactivated), so a member the server has
+    // but this browser doesn't — someone who just joined or was added from
+    // another device — is kept instead of being wiped by a stale full save.
+    if (stored?.state?.users?.length) {
+      const incoming = new Set((state.users ?? []).map((u) => u.id));
+      const missing = stored.state.users.filter((u) => !incoming.has(u.id));
+      if (missing.length) state.users = [...(state.users ?? []), ...missing];
+    }
     await saveWorkspace(companyId, { state, role: body.role || 'admin' });
+    // Domain self-join: claim / switch the company's join domains to match.
+    await syncDomainClaims(companyId, state, access.actor).catch((err) =>
+      console.warn('[domain-join] sync failed', (err as Error)?.message),
+    );
     return NextResponse.json({ ok: true });
   } catch (err) {
     const msg = (err as Error)?.message || 'Save failed.';

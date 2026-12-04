@@ -408,6 +408,8 @@ export function SetupWizard({ onDone }: { onDone: () => void }) {
                     <p className="mt-1 text-xs text-slate-500">
                       Anyone who signs up with one of these domains lands in {company.name} as an
                       employee automatically — no invite. Add every domain your company uses.
+                      Your own email&apos;s domain goes live right away; others are confirmed by an
+                      admin at that domain or by HeyVacay support (People → Join with a work email).
                     </p>
                     <div className="mt-3 flex flex-wrap gap-2">
                       {domains.map((d) => (

@@ -17,6 +17,7 @@ export function WelcomeFlow({
   firstName,
   isAdmin,
   isOwner = false,
+  hasPassword = false,
   onDone,
 }: {
   company: string;
@@ -25,9 +26,12 @@ export function WelcomeFlow({
   /** The account owner (even when a rep created the account) gets the same
    *  celebratory "about to save" moment a self-signup owner sees. */
   isOwner?: boolean;
+  /** Signed in with a real login (password already set at sign-up/join), so
+   *  skip the "create a password" step. */
+  hasPassword?: boolean;
   onDone: () => void;
 }) {
-  const [phase, setPhase] = useState<'password' | 'celebrate' | 'tour'>('password');
+  const [phase, setPhase] = useState<'password' | 'celebrate' | 'tour'>(hasPassword ? 'celebrate' : 'password');
   const [pw, setPw] = useState('');
   const [pw2, setPw2] = useState('');
   const longEnough = pw.length >= 8;

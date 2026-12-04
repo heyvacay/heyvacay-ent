@@ -876,6 +876,17 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           return JSON.stringify(cur) !== JSON.stringify(merged) ? merged : cur;
         });
         if (remote.role) setRole((r) => (r !== remote.role ? remote.role : r));
+        // A fresh sign-in may only know a placeholder name for the company —
+        // take the real one from the server.
+        const realName = remote.state.company?.name;
+        if (realName && (!activeAccount?.name || activeAccount.name === 'Your company')) {
+          try {
+            localStorage.setItem('hv_ent_active_account', JSON.stringify({ ...activeAccount, name: realName }));
+            window.dispatchEvent(new Event('hv-account-change'));
+          } catch {
+            /* ignore */
+          }
+        }
       }
     })();
     return () => {

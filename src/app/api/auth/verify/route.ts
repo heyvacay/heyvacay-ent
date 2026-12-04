@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { getIdentity, patchIdentity, emailKey } from '@/lib/auth/identityStore.server';
 import { tokenMatches } from '@/lib/auth/session.server';
 import { accountOf, issueSession } from '@/lib/auth/account.server';
+import { addJoinedMember, findJoinTarget } from '@/lib/auth/domainJoin.server';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -54,7 +55,33 @@ export async function POST(req: Request) {
     );
   }
 
+  // Employee sign-up (/api/auth/join): only now — with the email proven — is
+  // the person added to the company. Re-check the company still lets them in.
+  if (identity.pendingJoin) {
+    const target = await findJoinTarget(email, identity.companyId).catch(() => null);
+    if (!target || target.companyId !== identity.companyId) {
+      await patchIdentity(email, { verifyTokenHash: undefined, verifyExpiresAt: undefined });
+      return NextResponse.json(
+        { error: 'Your company no longer allows joining with this email. Ask your travel admin to invite you.' },
+        { status: 403 },
+      );
+    }
+    const member = await addJoinedMember(identity.companyId, {
+      userId: identity.userId,
+      email,
+      name: identity.pendingJoin.name,
+      title: identity.pendingJoin.title,
+      department: identity.pendingJoin.department,
+    });
+    if (!member) {
+      return NextResponse.json({ error: 'Could not add you to your company. Try again.' }, { status: 500 });
+    }
+    identity.userId = member.id;
+  }
+
   const updated = await patchIdentity(email, {
+    userId: identity.userId,
+    pendingJoin: undefined,
     emailVerified: true,
     verifyTokenHash: undefined,
     verifyExpiresAt: undefined,

@@ -11,6 +11,7 @@ import { Logo } from './Logo';
 import { DinnerRsvpPrompt } from './DinnerRsvpPrompt';
 import { AccountingAutoSync } from './AccountingAutoSync';
 import { WelcomeFlow } from './WelcomeFlow';
+import { authMe } from '@/lib/auth/client';
 import { SetupWizard, DepartmentSetup } from './SetupWizard';
 import { HomeCityGate } from './HomeCityGate';
 import { ApprovalUndoToasts } from './ApprovalUndo';
@@ -208,6 +209,20 @@ export default function AppShell({ children }: { children: ReactNode }) {
       return `hv_ent_welcomed_default_${activeUser.id}`;
     }
   };
+  // Real logins already chose a password when they signed up / joined.
+  const [hasRealLogin, setHasRealLogin] = useState(false);
+  const [loginKnown, setLoginKnown] = useState(false);
+  useEffect(() => {
+    let live = true;
+    void authMe().then((r) => {
+      if (!live) return;
+      setHasRealLogin(!!r.authenticated);
+      setLoginKnown(true);
+    });
+    return () => {
+      live = false;
+    };
+  }, []);
   useEffect(() => {
     setOnboardingKnown(true);
     if (viewingAs) {
@@ -529,12 +544,13 @@ export default function AppShell({ children }: { children: ReactNode }) {
         </main>
       </div>
 
-      {welcome && (
+      {welcome && loginKnown && (
         <WelcomeFlow
           company={state.company.name}
           firstName={(activeUser.name ?? 'there').trim().split(' ')[0] || 'there'}
           isAdmin={role === 'admin'}
           isOwner={!!activeUser.superAdmin}
+          hasPassword={hasRealLogin}
           onDone={finishWelcome}
         />
       )}

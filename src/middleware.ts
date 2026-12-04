@@ -68,7 +68,7 @@ function stageLocked(req: NextRequest): NextResponse | null {
 /* ------------------------------ rate limits ----------------------------- */
 
 const LIMITS: { re: RegExp; bucket: string; max: number; windowMs: number }[] = [
-  { re: /^\/api\/auth\/(login|register|verify|resend|forgot|reset|change-password|staff)(\/|$)/, bucket: 'auth', max: 20, windowMs: 60_000 },
+  { re: /^\/api\/auth\/(login|register|join|verify|resend|forgot|reset|change-password|staff)(\/|$)/, bucket: 'auth', max: 20, windowMs: 60_000 },
   { re: /^\/api\/auth\/users\//, bucket: 'members', max: 30, windowMs: 60_000 },
   { re: /^\/api\/email\//, bucket: 'email', max: 30, windowMs: 60_000 },
   { re: /^\/api\/(payments|billing)\//, bucket: 'pay', max: 20, windowMs: 60_000 },

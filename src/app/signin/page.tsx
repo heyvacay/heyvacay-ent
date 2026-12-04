@@ -360,8 +360,11 @@ export default function SignInPage() {
             </label>
             {showDomainJoin && (
               <p className="rounded-lg bg-brand/10 px-3 py-2 text-xs text-brand-dark">
-                If <span className="font-semibold">{domain}</span> is on HeyVacay, you&apos;ll be
-                added to your company automatically once your email is verified.
+                First time here? If <span className="font-semibold">{domain}</span> is on HeyVacay,{' '}
+                <Link href={`/join?email=${encodeURIComponent(email.trim())}`} className="font-semibold underline">
+                  join your team
+                </Link>{' '}
+                with this email.
               </p>
             )}
             <label className="block">
@@ -404,9 +407,12 @@ export default function SignInPage() {
             </Link>
           </p>
           <p className="mt-1.5 text-center text-sm text-slate-500">
-            Invited to a team?{' '}
-            <Link href="/join" className="font-semibold text-brand-dark hover:underline">
-              Accept your invite
+            Company already on HeyVacay?{' '}
+            <Link
+              href={showDomainJoin ? `/join?email=${encodeURIComponent(email.trim())}` : '/join'}
+              className="font-semibold text-brand-dark hover:underline"
+            >
+              Join your team
             </Link>
           </p>
           <p className="mt-6 text-center text-xs text-slate-400">
