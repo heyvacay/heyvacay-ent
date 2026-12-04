@@ -3,6 +3,7 @@
 /** Client wrappers for the rideshare API (options / book / status / cancel). */
 
 import type { LatLng, RideOption, RideProvider, RouteMetrics } from '@/lib/rideshare';
+import { companyHeaders } from '@/lib/companyContext';
 
 /** How a provider's rides are paid (from the server — reflects which keys are set). */
 export interface RidePaymentInfo {
@@ -58,7 +59,7 @@ export async function bookRideApi(args: {
   try {
     const res = await fetch('/api/rideshare/book', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', ...companyHeaders() },
       body: JSON.stringify(args),
     });
     return (await res.json()) as BookRideResult;

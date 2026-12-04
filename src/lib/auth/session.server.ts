@@ -17,6 +17,7 @@ import 'server-only';
 import { createHmac, randomBytes, timingSafeEqual } from 'crypto';
 import { cookies } from 'next/headers';
 import { AUTH_SESSION_SECRET } from '@/lib/config.server';
+import { getIdentityCached, patchIdentity } from '@/lib/auth/identityStore.server';
 
 export const SESSION_COOKIE = 'hv_ent_session';
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
@@ -95,10 +96,50 @@ export async function setSessionCookie(
   });
 }
 
-/** Read + verify the current request's session, or null. */
+/**
+ * Read + verify the current request's session, or null.
+ *
+ * The cookie's signature alone is not enough: the identity is re-checked on
+ * every call so that server-side state wins over the 30-day token —
+ *   • a disabled (deactivated) or deleted account has no session,
+ *   • sessions issued before `sessionsValidAfter` are revoked ("sign out
+ *     everywhere", deactivation, password change/reset),
+ *   • an identity moved to another company/user id invalidates old cookies,
+ *   • the role is taken from the identity (so a demotion applies at once).
+ * Identity reads are cached for a few seconds per process (see
+ * getIdentityCached), so revocation reaches every container within ~5 s.
+ */
 export async function getSession(): Promise<SessionPayload | null> {
   const jar = await cookies();
-  return verifySessionToken(jar.get(SESSION_COOKIE)?.value);
+  const payload = verifySessionToken(jar.get(SESSION_COOKIE)?.value);
+  if (!payload) return null;
+  return checkLive(payload);
+}
+
+async function checkLive(payload: SessionPayload): Promise<SessionPayload | null> {
+  try {
+    const identity = await getIdentityCached(payload.email);
+    if (!identity) return null;
+    if (identity.status === 'disabled' || !identity.emailVerified) return null;
+    if (identity.userId !== payload.sub || identity.companyId !== payload.companyId) return null;
+    if (identity.sessionsValidAfter && payload.iat < identity.sessionsValidAfter) return null;
+    return { ...payload, role: identity.role || payload.role };
+  } catch {
+    // Fail closed: if we can't confirm the account is still live, no session.
+    return null;
+  }
+}
+
+/**
+ * Revoke every session issued so far for this email (all devices). Returns the
+ * updated identity, or null when there is none. A session issued afterwards
+ * (e.g. re-issued on this device) is unaffected.
+ */
+export async function revokeAllSessions(
+  email: string,
+  extra: Partial<import('@/lib/auth/identityStore.server').Identity> = {},
+) {
+  return patchIdentity(email, { ...extra, sessionsValidAfter: Date.now() });
 }
 
 /** Clear the session cookie (logout). */

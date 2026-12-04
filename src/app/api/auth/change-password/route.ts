@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { hashPassword, verifyPassword, passwordProblem } from '@/lib/auth/password.server';
 import { getIdentity, patchIdentity } from '@/lib/auth/identityStore.server';
 import { getSession } from '@/lib/auth/session.server';
+import { issueSession } from '@/lib/auth/account.server';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -36,6 +37,12 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: 'Your current password is incorrect.' }, { status: 403 });
   }
 
-  await patchIdentity(session.email, { passwordHash: await hashPassword(newPassword) });
+  // New password → every other device is signed out; this one gets a fresh
+  // session so the user stays signed in here.
+  const updated = await patchIdentity(session.email, {
+    passwordHash: await hashPassword(newPassword),
+    sessionsValidAfter: Date.now(),
+  });
+  if (updated) await issueSession(updated);
   return NextResponse.json({ ok: true });
 }

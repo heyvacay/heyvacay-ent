@@ -35,6 +35,13 @@ export async function POST(req: Request) {
   if (!identity || !tokenMatches(token, identity.resetTokenHash, identity.resetExpiresAt)) {
     return NextResponse.json({ error: 'This reset link is invalid or has expired.' }, { status: 400 });
   }
+  if (identity.status === 'disabled') {
+    // A link issued before the account was deactivated must not bring it back.
+    return NextResponse.json(
+      { error: 'This account has been deactivated. Contact your administrator.' },
+      { status: 403 },
+    );
+  }
 
   const updated = await patchIdentity(email, {
     passwordHash: await hashPassword(password),
@@ -46,6 +53,8 @@ export async function POST(req: Request) {
     failedLogins: 0,
     lockedUntil: undefined,
     status: identity.status === 'invited' ? 'active' : identity.status,
+    // A password reset ends every existing session (e.g. a stolen device).
+    sessionsValidAfter: Date.now(),
   });
   if (!updated) {
     return NextResponse.json({ error: 'Could not reset your password. Try again.' }, { status: 500 });

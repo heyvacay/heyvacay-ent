@@ -39,25 +39,42 @@ function monthBounds(period: string): { start: string; end: string } {
   return { start: `${period}-01`, end: `${period}-${String(last).padStart(2, '0')}` };
 }
 
-/** A small, realistic "bank confirmation" image used as the demo proof of payment. */
-function proofSvg(o: { amount: string; ref: string; date: string; from: string }): string {
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="640" height="420" viewBox="0 0 640 420">
-<rect width="640" height="420" rx="18" fill="#ffffff"/>
-<rect width="640" height="72" rx="18" fill="#117aca"/><rect y="54" width="640" height="18" fill="#117aca"/>
-<text x="32" y="45" font-family="Helvetica,Arial" font-size="24" font-weight="700" fill="#fff">ACH Transfer Confirmation</text>
-<circle cx="586" cy="36" r="18" fill="#ffffff" opacity=".2"/><path d="M577 36l6 6 12-12" stroke="#fff" stroke-width="4" fill="none" stroke-linecap="round"/>
-<g font-family="Helvetica,Arial" font-size="16" fill="#475569">
-<text x="32" y="122">Status</text><text x="608" y="122" text-anchor="end" fill="#059669" font-weight="700">Completed</text>
-<text x="32" y="162">Amount</text><text x="608" y="162" text-anchor="end" fill="#0f172a" font-weight="700" font-size="20">${o.amount}</text>
-<text x="32" y="202">From account</text><text x="608" y="202" text-anchor="end" fill="#0f172a">${o.from}</text>
-<text x="32" y="242">Beneficiary</text><text x="608" y="242" text-anchor="end" fill="#0f172a">${REMIT.entity} ••${REMIT.account.slice(-4)}</text>
-<text x="32" y="282">Memo / reference</text><text x="608" y="282" text-anchor="end" fill="#0f172a">${o.ref}</text>
-<text x="32" y="322">Sent</text><text x="608" y="322" text-anchor="end" fill="#0f172a">${o.date}</text>
-</g>
-<line x1="32" x2="608" y1="350" y2="350" stroke="#e2e8f0"/>
-<text x="32" y="384" font-family="Helvetica,Arial" font-size="13" fill="#94a3b8">Fed reference 20261123MMQFMP2K000417 · Keep this confirmation for your records.</text>
-</svg>`;
-  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+/**
+ * A small, realistic "bank confirmation" PDF used as the demo proof of payment.
+ * (A PDF, not an SVG: proof files are restricted to PDF/PNG/JPEG/WebP because
+ * an SVG can carry script.) Hand-built single-page PDF with Helvetica text.
+ */
+function proofPdf(o: { amount: string; ref: string; date: string; from: string }): string {
+  const ascii = (t: string) => t.replace(/[^\x20-\x7e]/g, '*').replace(/([()\\])/g, '\\$1');
+  const lines: [number, number, string][] = [
+    [18, 760, 'ACH Transfer Confirmation'],
+    [12, 720, 'Status: Completed'],
+    [12, 700, `Amount: ${o.amount}`],
+    [12, 680, `From account: ${o.from}`],
+    [12, 660, `Beneficiary: ${REMIT.entity} **${REMIT.account.slice(-4)}`],
+    [12, 640, `Memo / reference: ${o.ref}`],
+    [12, 620, `Sent: ${o.date}`],
+    [9, 590, 'Fed reference 20261123MMQFMP2K000417 - Keep this confirmation for your records.'],
+  ];
+  const stream = lines.map(([size, y, t]) => `BT /F1 ${size} Tf 56 ${y} Td (${ascii(t)}) Tj ET`).join('\n');
+  const objs = [
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>',
+    `<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`,
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+  ];
+  let pdf = '%PDF-1.4\n';
+  const offsets: number[] = [];
+  objs.forEach((body, i) => {
+    offsets.push(pdf.length);
+    pdf += `${i + 1} 0 obj\n${body}\nendobj\n`;
+  });
+  const xref = pdf.length;
+  pdf += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n`;
+  pdf += offsets.map((n) => `${String(n).padStart(10, '0')} 00000 n \n`).join('');
+  pdf += `trailer\n<< /Size ${objs.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+  return `data:application/pdf;base64,${btoa(pdf)}`;
 }
 
 export function buildDemoInvoices(
@@ -242,7 +259,7 @@ export function buildDemoInvoices(
     ]),
   });
   const proofId = 'proof_demo_6';
-  const proofUrl = proofSvg({
+  const proofUrl = proofPdf({
     amount: `$${inv6.total.toLocaleString('en-US', { minimumFractionDigits: 2 })}`,
     ref: `${inv6.number} PO-4821`,
     date: addDaysISO(T, -7),
@@ -259,7 +276,7 @@ export function buildDemoInvoices(
       amount: inv6.total,
       sentDate: addDaysISO(T, -7),
       note: 'Sent from our operating account last week — confirmation attached.',
-      proof: { id: proofId, name: 'chase-ach-confirmation.svg', type: 'image/svg+xml', size: proofUrl.length },
+      proof: { id: proofId, name: 'chase-ach-confirmation.pdf', type: 'application/pdf', size: Math.round((proofUrl.length * 3) / 4) },
       status: 'pending',
     },
   ];

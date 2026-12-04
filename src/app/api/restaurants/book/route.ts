@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { OPENTABLE } from '@/lib/config.server';
 import { bookReservation } from '@/lib/opentable.server';
+import { requireAccess } from '@/lib/auth/tenant.server';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -12,6 +13,8 @@ export const dynamic = 'force-dynamic';
  * booking experience stays on our site/app.
  */
 export async function POST(req: Request) {
+  const access = await requireAccess();
+  if (!access.ok) return access.response;
   let body: Record<string, unknown> = {};
   try {
     body = await req.json();

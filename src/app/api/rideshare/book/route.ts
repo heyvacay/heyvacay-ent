@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { requireAccess } from '@/lib/auth/tenant.server';
 import type { LatLng, RideProvider } from '@/lib/rideshare';
 import { uberBook, uberDeepLink } from '@/lib/integrations/uber.server';
 import { lyftBook, lyftDeepLink } from '@/lib/integrations/lyft.server';
@@ -17,6 +18,8 @@ export const dynamic = 'force-dynamic';
  * either way.
  */
 export async function POST(req: Request) {
+  const access = await requireAccess();
+  if (!access.ok) return access.response;
   let b: {
     provider?: RideProvider;
     classKey?: string;

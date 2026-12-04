@@ -7,6 +7,7 @@ import {
   saveRecord,
 } from '@/lib/workspaceStore.server';
 import type { Rep, SalesCompany } from '@/lib/crm';
+import { requireAccess } from '@/lib/auth/tenant.server';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -16,6 +17,12 @@ export const dynamic = 'force-dynamic';
  * and device sees the same accounts, reps and commission settings. The signed-in
  * rep identity stays per-device (localStorage), not here.
  *   sk layout: salescompany#<id>, rep#<name>, settings#root (commission + approvals)
+ *
+ * Access: this is HeyVacay-internal. Customer sessions can't read it. The only
+ * outside write is the self-signup push, which may INSERT its own company
+ * record (never update one, never touch reps / commission). Anonymous callers
+ * (Nova until reps sign in, and the public /sign contract page) keep full
+ * access only while ENT_REQUIRE_AUTH is off.
  */
 const CRM_PK = 'crm';
 
@@ -25,6 +32,8 @@ interface CrmSettings {
 }
 
 export async function GET() {
+  const access = await requireAccess({ staffOnly: true });
+  if (!access.ok) return access.response;
   try {
     const [companies, reps, settings] = await Promise.all([
       loadCollection<SalesCompany>(CRM_PK, 'salescompany'),
@@ -60,6 +69,30 @@ export async function POST(req: Request) {
   } catch {
     return NextResponse.json({ error: 'Invalid request body.' }, { status: 400 });
   }
+  const access = await requireAccess();
+  if (!access.ok) return access.response;
+  const actor = access.actor;
+  if (actor.kind === 'user') {
+    const own = actor.session.companyId;
+    const list = Array.isArray(body.companies) ? body.companies : [];
+    if (
+      'reps' in body ||
+      'commission' in body ||
+      'commissionApprovals' in body ||
+      list.length !== 1 ||
+      !list[0] ||
+      typeof list[0].id !== 'string' ||
+      list[0].id !== own
+    ) {
+      return NextResponse.json({ error: 'Not allowed.' }, { status: 403 });
+    }
+    const existing = await loadCollection<SalesCompany>(CRM_PK, 'salescompany').catch(() => []);
+    if (existing.some((c) => c.id === list[0].id)) {
+      return NextResponse.json({ ok: true, existed: true });
+    }
+    await putCollectionItem(CRM_PK, 'salescompany', list[0].id, list[0]);
+    return NextResponse.json({ ok: true });
+  }
   try {
     // UPSERT only: each device sends the companies/reps it has, and the server
     // adds or updates them — it never deletes ones a device doesn't know about.
@@ -89,6 +122,8 @@ export async function POST(req: Request) {
 
 /** Explicit removal (POST is upsert-only): DELETE /api/crm?rep=<name>. */
 export async function DELETE(req: Request) {
+  const access = await requireAccess({ staffOnly: true });
+  if (!access.ok) return access.response;
   const rep = new URL(req.url).searchParams.get('rep') || '';
   if (!rep) return NextResponse.json({ error: 'rep is required.' }, { status: 400 });
   try {

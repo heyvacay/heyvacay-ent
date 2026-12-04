@@ -90,6 +90,28 @@ export default function BillingPage() {
   const kyc = billing.netKyc;
   const net30Approved = kyc?.status === 'approved';
 
+  // The owner SSN goes to a server-only store; the workspace (which every
+  // member's browser syncs) only ever keeps the masked last 4. If the secure
+  // save fails, the full value goes through the workspace push, which the
+  // server also splits off and masks.
+  const submitKyc = (f: Net30KycFields) => {
+    void (async () => {
+      let stored = false;
+      try {
+        const res = await fetch('/api/workspace/kyc', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ companyId: state.company.id, ssn: f.ssn, taxId: f.taxId }),
+        });
+        stored = res.ok;
+      } catch {
+        /* fall back below */
+      }
+      const digits = f.ssn.replace(/\D/g, '');
+      submitNet30Kyc(stored ? { ...f, ssn: `•••-••-${digits.slice(-4)}` } : f);
+    })();
+  };
+
   return (
     <div className="mx-auto max-w-3xl">
       <PageHeader
@@ -281,7 +303,7 @@ export default function BillingPage() {
                   ownerName={kyc.ownerName}
                   rep={kyc.rep}
                   onBehalf
-                  onSubmit={submitNet30Kyc}
+                  onSubmit={submitKyc}
                   defaults={{
                     legalName: state.company.name,
                     billingEmail: kyc.ownerEmail,
@@ -338,7 +360,7 @@ export default function BillingPage() {
           <KycForm
             ownerName={kyc.ownerName}
             rep={kyc.rep}
-            onSubmit={submitNet30Kyc}
+            onSubmit={submitKyc}
             defaults={{
               legalName: state.company.name,
               billingEmail: kyc.ownerEmail,

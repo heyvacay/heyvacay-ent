@@ -23,11 +23,12 @@ export async function POST(req: Request) {
   if (!email) return NextResponse.json({ error: 'Email is required.' }, { status: 400 });
 
   const identity = await getIdentity(email);
-  if (identity && !identity.emailVerified) {
+  if (identity && !identity.emailVerified && identity.status !== 'disabled') {
     const code = newCode();
     await patchIdentity(email, {
       verifyTokenHash: hashToken(code),
       verifyExpiresAt: Date.now() + VERIFY_TTL_MS,
+      failedLogins: 0,
     });
     await sendTemplateEmail('verifyCode', email, { code });
   }

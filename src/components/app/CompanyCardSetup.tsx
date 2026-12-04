@@ -16,12 +16,10 @@ import { Wallet } from '@/components/icons';
 export function CompanyCardSetup() {
   const { state, activeUser, linkCard, setCompanyCard } = useStore();
   const companyId = state.company.id;
-  const existingCustomer = state.billing?.companyCard?.customerId;
 
   const [phase, setPhase] = useState<'loading' | 'real' | 'demo'>('loading');
   const [pk, setPk] = useState('');
   const [clientSecret, setClientSecret] = useState('');
-  const [customerId, setCustomerId] = useState('');
   const [error, setError] = useState('');
 
   useEffect(() => {
@@ -35,7 +33,6 @@ export function CompanyCardSetup() {
             companyId,
             companyName: state.company.name,
             email: activeUser.email,
-            customerId: existingCustomer,
           }),
         });
         const data = await res.json();
@@ -43,7 +40,6 @@ export function CompanyCardSetup() {
         if (res.ok && data.configured && data.clientSecret && data.publishableKey) {
           setPk(data.publishableKey);
           setClientSecret(data.clientSecret);
-          setCustomerId(data.customerId);
           setPhase('real');
         } else {
           setPhase('demo');
@@ -78,7 +74,7 @@ export function CompanyCardSetup() {
         options={{ clientSecret, appearance: { theme: 'stripe', variables: { colorPrimary: '#10c3d4' } } }}
       >
         <SaveCardForm
-          customerId={customerId}
+          companyId={companyId}
           onSaved={(card) => setCompanyCard(card)}
           error={error}
           setError={setError}
@@ -92,12 +88,12 @@ export function CompanyCardSetup() {
 }
 
 function SaveCardForm({
-  customerId,
+  companyId,
   onSaved,
   error,
   setError,
 }: {
-  customerId: string;
+  companyId: string;
   onSaved: (card: {
     customerId: string;
     paymentMethodId: string;
@@ -128,7 +124,7 @@ function SaveCardForm({
       const res = await fetch('/api/billing/save-card', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ setupIntentId: setupIntent.id, customerId }),
+        body: JSON.stringify({ setupIntentId: setupIntent.id, companyId }),
       });
       const data = await res.json();
       if (!res.ok || !data.card) {

@@ -476,23 +476,27 @@ export default function AppShell({ children }: { children: ReactNode }) {
                     >
                       User preferences
                     </Link>
-                    <button
-                      onClick={async () => {
-                        try {
-                          sessionStorage.removeItem('hv_view_as');
-                          sessionStorage.removeItem('hv_view_as_ctx');
-                          clearSignedIn();
-                        } catch {
-                          /* ignore */
-                        }
-                        // Clear the real server session too (best-effort).
-                        await authLogout();
-                        window.location.href = '/signin';
-                      }}
-                      className="block w-full px-3 py-2 text-left text-sm text-slate-600 hover:bg-slate-50"
-                    >
-                      Sign out
-                    </button>
+                    {[false, true].map((everywhere) => (
+                      <button
+                        key={String(everywhere)}
+                        onClick={async () => {
+                          try {
+                            sessionStorage.removeItem('hv_view_as');
+                            sessionStorage.removeItem('hv_view_as_ctx');
+                            clearSignedIn();
+                          } catch {
+                            /* ignore */
+                          }
+                          // Clear the real server session too (best-effort);
+                          // "everywhere" also revokes every other device.
+                          await authLogout({ everywhere });
+                          window.location.href = '/signin';
+                        }}
+                        className="block w-full px-3 py-2 text-left text-sm text-slate-600 hover:bg-slate-50"
+                      >
+                        {everywhere ? 'Sign out of all devices' : 'Sign out'}
+                      </button>
+                    ))}
                   </div>
                 </>
               )}

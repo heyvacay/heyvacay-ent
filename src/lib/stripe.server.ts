@@ -25,7 +25,12 @@ interface StripeError {
 
 async function stripeFetch<T>(
   path: string,
-  init: { method?: 'GET' | 'POST'; form?: Record<string, string>; query?: Record<string, string> } = {},
+  init: {
+    method?: 'GET' | 'POST';
+    form?: Record<string, string>;
+    query?: Record<string, string>;
+    idempotencyKey?: string;
+  } = {},
 ): Promise<T> {
   if (!STRIPE.secretKey) throw new Error('Stripe is not configured (no secret key).');
   const method = init.method ?? 'GET';
@@ -35,6 +40,7 @@ async function stripeFetch<T>(
     headers: {
       Authorization: `Bearer ${STRIPE.secretKey}`,
       ...(init.form ? { 'Content-Type': 'application/x-www-form-urlencoded' } : {}),
+      ...(init.idempotencyKey ? { 'Idempotency-Key': init.idempotencyKey } : {}),
     },
     body: init.form ? new URLSearchParams(init.form).toString() : undefined,
     cache: 'no-store',
@@ -54,6 +60,7 @@ export interface StripeSetupIntent {
   client_secret: string;
   status: string;
   payment_method?: string | null;
+  customer?: string | null;
 }
 export interface StripePaymentMethod {
   id: string;
@@ -117,6 +124,8 @@ export async function chargeOffSession(args: {
   currency?: string;
   description?: string;
   metadata?: Record<string, string>;
+  /** Stripe Idempotency-Key, so a retried request never charges twice. */
+  idempotencyKey?: string;
 }): Promise<StripePaymentIntent> {
   const form: Record<string, string> = {
     amount: String(Math.round(args.amountCents)),
@@ -128,5 +137,9 @@ export async function chargeOffSession(args: {
   };
   if (args.description) form.description = args.description;
   for (const [k, v] of Object.entries(args.metadata ?? {})) form[`metadata[${k}]`] = v;
-  return stripeFetch<StripePaymentIntent>('/payment_intents', { method: 'POST', form });
+  return stripeFetch<StripePaymentIntent>('/payment_intents', {
+    method: 'POST',
+    form,
+    idempotencyKey: args.idempotencyKey,
+  });
 }

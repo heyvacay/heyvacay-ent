@@ -49,6 +49,10 @@ export interface Identity {
   /** Consecutive failed logins, and a lock expiry (ms) once the cap is hit. */
   failedLogins?: number;
   lockedUntil?: number;
+  /** Server-side session revocation: any session issued (iat) BEFORE this
+   *  epoch-ms is rejected by getSession. Bumped on deactivation, "sign out
+   *  everywhere", password change and password reset. */
+  sessionsValidAfter?: number;
   createdAt: string;
   updatedAt: string;
 }
@@ -133,6 +137,30 @@ export async function getIdentity(email: string): Promise<Identity | null> {
   }
 }
 
+/* ------------------------------------------------------------------ */
+/* Short read-through cache for per-request session checks             */
+/* ------------------------------------------------------------------ */
+
+/**
+ * getSession() re-checks the identity on every request (revocation, disabled
+ * status, role changes). A tiny per-process cache keeps that to ~one DynamoDB
+ * read per user per few seconds. Writes through this module update it at once;
+ * another container sees a change within IDENTITY_CACHE_MS.
+ */
+const IDENTITY_CACHE_MS = 5_000;
+const cache = new Map<string, { at: number; identity: Identity | null }>();
+
+export async function getIdentityCached(email: string): Promise<Identity | null> {
+  const key = emailKey(email);
+  if (!key) return null;
+  const hit = cache.get(key);
+  if (hit && Date.now() - hit.at < IDENTITY_CACHE_MS) return hit.identity;
+  const identity = await getIdentity(key);
+  if (cache.size > 5000) cache.clear();
+  cache.set(key, { at: Date.now(), identity });
+  return identity;
+}
+
 export async function putIdentity(identity: Identity): Promise<Identity> {
   const key = emailKey(identity.email);
   const record: Identity = {
@@ -141,6 +169,7 @@ export async function putIdentity(identity: Identity): Promise<Identity> {
     updatedAt: new Date().toISOString(),
   };
   mem.set(key, record);
+  cache.set(key, { at: Date.now(), identity: record });
   const doc = await getDocClient();
   if (doc) {
     try {
@@ -165,6 +194,7 @@ export async function patchIdentity(
 export async function deleteIdentity(email: string): Promise<void> {
   const key = emailKey(email);
   mem.delete(key);
+  cache.delete(key);
   const doc = await getDocClient();
   if (!doc) return;
   try {

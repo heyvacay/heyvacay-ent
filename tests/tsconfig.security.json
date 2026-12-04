@@ -1,0 +1,5 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": { "outDir": "../.test-build" },
+  "files": ["proofFile.test.ts"]
+}

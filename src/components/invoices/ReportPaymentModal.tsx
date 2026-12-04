@@ -7,6 +7,7 @@ import { Landmark } from 'lucide-react';
 import { Check, Receipt } from '@/components/icons';
 import { money2, todayISO, uid } from '@/lib/format';
 import { compressImageDataUrl } from '@/lib/imageCompress';
+import { PROOF_ACCEPT, validateProofDataUrl } from '@/lib/files/proofFile';
 import { runInvoiceOp } from '@/lib/invoiceSync';
 import {
   ACCEPTED_PAYMENT_LABEL,
@@ -71,9 +72,10 @@ export function ReportPaymentModal({
     setError('');
     if (!file) return;
     const isPdf = file.type === 'application/pdf' || /\.pdf$/i.test(file.name);
-    const isImage = file.type.startsWith('image/');
+    // Raster images only — never SVG (it can carry script).
+    const isImage = file.type.startsWith('image/') && !/svg/i.test(file.type) && !/\.svgz?$/i.test(file.name);
     if (!isPdf && !isImage) {
-      setError('Upload an image (PNG, JPG, screenshot) or a PDF.');
+      setError('Upload a PDF or an image (PNG, JPG, WebP, screenshot).');
       return;
     }
     if (isPdf && file.size > MAX_PDF_BYTES) {
@@ -89,11 +91,20 @@ export function ReportPaymentModal({
     setProofBusy(true);
     try {
       let dataUrl = await readAsDataUrl(file);
-      let type = isPdf ? 'application/pdf' : file.type;
-      if (isImage && !/svg/.test(file.type)) {
+      if (isImage) {
         dataUrl = await compressImageDataUrl(dataUrl, { maxDim: 1600, maxBytes: 280_000 });
-        type = /^data:([^;]+)/.exec(dataUrl)?.[1] ?? type;
+      } else {
+        // Some OSes report no MIME type for PDFs; the byte check below decides.
+        dataUrl = dataUrl.replace(/^data:[^;,]*/, 'data:application/pdf');
       }
+      // Same check the server applies: the bytes must really be PDF/PNG/JPEG/WebP.
+      const valid = validateProofDataUrl(dataUrl);
+      if (!valid) {
+        setError('That file type isn’t supported — upload a PDF, PNG, JPG or WebP.');
+        return;
+      }
+      dataUrl = valid.dataUrl;
+      const type = valid.type;
       if (dataUrl.length > 410_000) {
         setError('That file is still too large after compression (max ~300 KB). Try a tighter screenshot.');
         return;
@@ -257,7 +268,7 @@ export function ReportPaymentModal({
             <input
               ref={fileRef}
               type="file"
-              accept="image/*,application/pdf"
+              accept={PROOF_ACCEPT}
               className="hidden"
               onChange={(e) => {
                 void takeFile(e.target.files?.[0]);

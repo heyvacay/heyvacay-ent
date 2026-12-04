@@ -1,5 +1,7 @@
 'use client';
 
+import { companyHeaders } from './companyContext';
+
 /** Client calls to the restaurant proxy routes (OpenTable, mock fallback). */
 
 export interface Restaurant {
@@ -341,7 +343,7 @@ export async function bookRestaurant(args: {
 }): Promise<ReservationResult | null> {
   const res = await fetch('/api/restaurants/book', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', ...companyHeaders() },
     body: JSON.stringify(args),
   });
   const data = await res.json().catch(() => null);
@@ -355,7 +357,7 @@ export async function cancelRestaurant(args: {
   try {
     const res = await fetch('/api/restaurants/cancel', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', ...companyHeaders() },
       body: JSON.stringify(args),
     });
     const data = await res.json().catch(() => null);
