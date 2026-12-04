@@ -1,3 +1,5 @@
+import { randomBytes } from 'crypto';
+
 /**
  * Server-only configuration. Imported from route handlers (src/app/api/**),
  * never from client components.
@@ -416,7 +418,13 @@ export const AWS_REGION = process.env.AWS_REGION || 'us-west-2';
 export const AUTH_SESSION_SECRET =
   process.env.AUTH_SESSION_SECRET ||
   process.env.ENT_BACKEND_SERVICE_TOKEN ||
-  'hv-ent-auth-session-fallback';
+  // Never sign production sessions with a value that is public in the repo:
+  // without a configured secret, production uses a random per-process key
+  // (sessions then don't survive a restart or cross containers, but can't be
+  // forged). The fixed fallback is for local dev only.
+  (process.env.NODE_ENV === 'production'
+    ? randomBytes(32).toString('hex')
+    : 'hv-ent-auth-session-fallback');
 
 /**
  * Public base URL of the customer app, used to build absolute links in

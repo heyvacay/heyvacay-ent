@@ -68,9 +68,37 @@ export const authReset = (email: string, token: string, password: string) =>
 export const authChangePassword = (currentPassword: string, newPassword: string) =>
   post('/api/auth/change-password', { currentPassword, newPassword });
 
-export async function authLogout(): Promise<void> {
+export async function authLogout(opts: { everywhere?: boolean } = {}): Promise<void> {
   try {
-    await fetch('/api/auth/logout', { method: 'POST' });
+    await fetch('/api/auth/logout', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ everywhere: !!opts.everywhere }),
+    });
+  } catch {
+    /* ignore */
+  }
+}
+
+/**
+ * Keep a member's real login in step with an admin's change on the People page
+ * (deactivate → login disabled + all sessions revoked; reactivate; role change).
+ * Best-effort: members without a login, the demo, and non-admins are no-ops /
+ * refused server-side.
+ */
+export function syncMemberAccess(
+  companyId: string,
+  email: string,
+  change: { status?: 'active' | 'invited' | 'deactivated'; role?: string; revoke?: boolean },
+): void {
+  if (!companyId || !email) return;
+  try {
+    void fetch('/api/auth/users/access', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ companyId, email, ...change }),
+      keepalive: true,
+    }).catch(() => {});
   } catch {
     /* ignore */
   }

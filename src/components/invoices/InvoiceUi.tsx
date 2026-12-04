@@ -4,6 +4,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { Badge, cn } from '@/components/app/ui';
 import { money2, shortDate } from '@/lib/format';
 import { fetchProof } from '@/lib/invoiceSync';
+import { validateProofDataUrl } from '@/lib/files/proofFile';
 import {
   LATE_PCT_PER_WEEK,
   REMIT,
@@ -229,17 +230,12 @@ export function BalanceSummary({ v }: { v: InvoiceView }) {
 /* Proof of payment preview                                            */
 /* ------------------------------------------------------------------ */
 
-function dataUrlToBlobUrl(dataUrl: string): string | null {
-  try {
-    const [head, body] = dataUrl.split(',');
-    const mime = /data:([^;,]+)/.exec(head)?.[1] || 'application/octet-stream';
-    const bytes = head.includes(';base64') ? atob(body) : decodeURIComponent(body);
-    const arr = new Uint8Array(bytes.length);
-    for (let i = 0; i < bytes.length; i++) arr[i] = bytes.charCodeAt(i);
-    return URL.createObjectURL(new Blob([arr], { type: mime }));
-  } catch {
-    return null;
-  }
+/** Same-origin URL that serves a stored proof as a sandboxed, non-executable
+ *  file (see /api/workspace/invoices?raw=1). PDFs always download. */
+function proofFileUrl(companyId: string, proofId: string, download = false): string {
+  const q = new URLSearchParams({ companyId, proofId, raw: '1' });
+  if (download) q.set('download', '1');
+  return `/api/workspace/invoices?${q.toString()}`;
 }
 
 export function ProofPreview({
@@ -251,7 +247,10 @@ export function ProofPreview({
   proof: ProofMeta;
   compact?: boolean;
 }) {
-  const [url, setUrl] = useState<string | null>(proof.dataUrl ?? null);
+  // Only ever render a validated PDF/PNG/JPEG/WebP data URL (never SVG/HTML).
+  const [url, setUrl] = useState<string | null>(
+    proof.dataUrl ? validateProofDataUrl(proof.dataUrl)?.dataUrl ?? null : null
+  );
   const [failed, setFailed] = useState(false);
   const [zoom, setZoom] = useState(false);
   useEffect(() => {
@@ -259,7 +258,8 @@ export function ProofPreview({
     let live = true;
     void fetchProof(companyId, proof.id).then((u) => {
       if (!live) return;
-      if (u) setUrl(u);
+      const safe = u ? validateProofDataUrl(u) : null;
+      if (safe) setUrl(safe.dataUrl);
       else setFailed(true);
     });
     return () => {
@@ -267,15 +267,17 @@ export function ProofPreview({
     };
   }, [companyId, proof.id, url]);
 
-  const isImage = proof.type.startsWith('image/');
+  // Decide from the validated bytes, not the (client-supplied) metadata type.
+  const realType = url ? validateProofDataUrl(url)?.type ?? null : null;
+  const isImage = realType ? realType.startsWith('image/') : proof.type.startsWith('image/');
   const open = () => {
     if (!url) return;
     if (isImage) {
       setZoom(true);
       return;
     }
-    const b = dataUrlToBlobUrl(url);
-    if (b) window.open(b, '_blank', 'noopener');
+    // PDFs are served by the API as an attachment (nosniff + sandbox CSP).
+    window.open(proofFileUrl(companyId, proof.id, true), '_blank', 'noopener,noreferrer');
   };
   const kb = Math.max(1, Math.round(proof.size / 1024));
 
@@ -315,8 +317,9 @@ export function ProofPreview({
             View
           </button>
           <a
-            href={url}
-            download={proof.name}
+            href={proofFileUrl(companyId, proof.id, true)}
+            download={proof.name.replace(/[\\/]/g, '_')}
+            rel="noopener noreferrer"
             className="rounded-lg px-2.5 py-1.5 text-xs font-semibold text-slate-500 hover:bg-slate-100"
           >
             Download

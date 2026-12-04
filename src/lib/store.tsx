@@ -62,6 +62,7 @@ import {
   type RidePolicyAction,
 } from './rideshare';
 import { sendEmail } from './email';
+import { syncMemberAccess } from './auth/client';
 import { type DunningState } from './dunning';
 import { useInvoiceDunning } from './invoiceSync';
 import { fetchWorkspace, pushWorkspace } from './workspaceSync';
@@ -1206,6 +1207,16 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const updateUser: StoreApi['updateUser'] = useCallback((id, patch) => {
+    // Deactivation / role changes also apply to the member's real login
+    // (disable + revoke sessions server-side), not just the workspace record.
+    const before = stateRef.current.users.find((u) => u.id === id);
+    if (before?.email && ('status' in patch || 'role' in patch || 'superAdmin' in patch)) {
+      const role = (patch.superAdmin ?? before.superAdmin) ? 'admin' : patch.role ?? before.role;
+      syncMemberAccess(stateRef.current.company.id, before.email, {
+        ...(patch.status && patch.status !== before.status ? { status: patch.status } : {}),
+        ...(role !== before.role || 'role' in patch ? { role } : {}),
+      });
+    }
     setState((s) => ({
       ...s,
       users: s.users.map((u) => (u.id === id ? { ...u, ...patch } : u)),

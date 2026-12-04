@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { requireAccess } from '@/lib/auth/tenant.server';
 import { API_BASE_URL, isLiveBooking } from '@/lib/config.server';
 import { backendFetch } from '@/lib/backendAuth.server';
 
@@ -13,6 +14,9 @@ export const dynamic = 'force-dynamic';
  * sample — so it's safe to read while debugging staging.
  */
 export async function GET() {
+  // Internal diagnostics: HeyVacay staff only (x-hv-staff-token / staff cookie).
+  const access = await requireAccess({ staffOnly: true, strict: true });
+  if (!access.ok) return access.response;
   const configured = isLiveBooking();
   if (!configured) {
     return NextResponse.json({

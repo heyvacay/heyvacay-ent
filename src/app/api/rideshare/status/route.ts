@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { requireAccess } from '@/lib/auth/tenant.server';
 import { uberTripStatus } from '@/lib/integrations/uber.server';
 import { lyftRideStatus } from '@/lib/integrations/lyft.server';
 
@@ -7,6 +8,8 @@ export const dynamic = 'force-dynamic';
 
 /** GET /api/rideshare/status?provider=uber|lyft&id=... */
 export async function GET(req: Request) {
+  const access = await requireAccess();
+  if (!access.ok) return access.response;
   const url = new URL(req.url);
   const provider = url.searchParams.get('provider');
   const id = url.searchParams.get('id');

@@ -1,12 +1,16 @@
 import { NextResponse } from 'next/server';
 import { isLiveBooking } from '@/lib/config.server';
 import { backendFetch } from '@/lib/backendAuth.server';
+import { requireAccess } from '@/lib/auth/tenant.server';
+import { findOwnedBooking } from '@/lib/auth/bookingOwnership.server';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 /** Flight cancellation — cancel the Duffel order + refund (service-account authed). */
 export async function POST(req: Request) {
+  const access = await requireAccess();
+  if (!access.ok) return access.response;
   if (!isLiveBooking()) {
     return NextResponse.json({ error: 'live_booking_disabled' }, { status: 501 });
   }
@@ -18,6 +22,9 @@ export async function POST(req: Request) {
   }
   const ref = body.bookingRef;
   if (!ref) return NextResponse.json({ error: 'bookingRef is required.' }, { status: 400 });
+  // The ref must be one of this company's own bookings (and, for a non-admin, their trip).
+  const owned = await findOwnedBooking(access.actor, access.companyId, (b) => b.supplierRef === ref);
+  if (owned.denied) return owned.denied;
   try {
     const res = await backendFetch(`/flights/bookings/${encodeURIComponent(ref)}/cancel`, {
       method: 'POST',

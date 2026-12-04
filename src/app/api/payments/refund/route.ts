@@ -1,5 +1,7 @@
 import { NextResponse } from 'next/server';
 import { STRIPE } from '@/lib/config.server';
+import { requireAccess } from '@/lib/auth/tenant.server';
+import { findOwnedBooking } from '@/lib/auth/bookingOwnership.server';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -14,17 +16,43 @@ export const dynamic = 'force-dynamic';
  * caller only invokes this when that cancel did NOT return a refund, so we
  * never double-refund. The idempotency key (per PaymentIntent) is a second
  * guard: Stripe collapses repeated refund attempts for the same intent.
+ *
+ * Access: a signed-in member of the company or HeyVacay staff — never
+ * anonymous. The PaymentIntent must belong to one of the company's own
+ * bookings (a non-admin: their own trip), and the amount can't exceed what
+ * that booking cost.
  */
 export async function POST(req: Request) {
-  let body: { paymentIntentId?: string; amount?: number; reason?: string; bookingRef?: string } = {};
+  let body: {
+    paymentIntentId?: string;
+    amount?: number;
+    reason?: string;
+    bookingRef?: string;
+    companyId?: string;
+  } = {};
   try {
     body = await req.json();
   } catch {
     return NextResponse.json({ error: 'Invalid body' }, { status: 400 });
   }
-  const paymentIntentId = body.paymentIntentId?.trim();
-  if (!paymentIntentId) {
+  const access = await requireAccess({ companyId: body.companyId, strict: true });
+  if (!access.ok) return access.response;
+  const paymentIntentId = String(body.paymentIntentId ?? '').trim();
+  if (!paymentIntentId || !/^pi_[A-Za-z0-9_]+$/.test(paymentIntentId)) {
     return NextResponse.json({ error: 'paymentIntentId is required.' }, { status: 400 });
+  }
+  const owned = await findOwnedBooking(
+    access.actor,
+    access.companyId,
+    (b) => b.stripePaymentIntentId === paymentIntentId,
+  );
+  if (owned.denied) return owned.denied;
+  if (
+    owned.booking &&
+    typeof body.amount === 'number' &&
+    body.amount > Math.max(owned.booking.price || 0, owned.booking.marketPrice || 0) + 0.01
+  ) {
+    return NextResponse.json({ error: 'Refund exceeds the booking amount.' }, { status: 400 });
   }
   if (!STRIPE.secretKey) {
     // No enterprise Stripe secret → we can't issue the refund here. The backend
@@ -47,7 +75,8 @@ export async function POST(req: Request) {
     form.set('reason', 'requested_by_customer');
   }
   form.set('metadata[source]', 'heyvacay-enterprise');
-  if (body.bookingRef) form.set('metadata[bookingRef]', body.bookingRef);
+  if (body.bookingRef) form.set('metadata[bookingRef]', String(body.bookingRef).slice(0, 200));
+  if (access.companyId) form.set('metadata[companyId]', access.companyId);
 
   try {
     const res = await fetch(`${STRIPE.base}/refunds`, {

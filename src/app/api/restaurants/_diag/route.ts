@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { requireAccess } from '@/lib/auth/tenant.server';
 import { OPENTABLE } from '@/lib/config.server';
 import { getAvailabilityRaw, directoryStats } from '@/lib/opentable.server';
 
@@ -13,6 +14,9 @@ export const dynamic = 'force-dynamic';
  *   /api/restaurants/_diag?rid=12345&date=2026-11-12&time=19:00&party=2
  */
 export async function GET(req: Request) {
+  // Internal diagnostics: HeyVacay staff only (x-hv-staff-token / staff cookie).
+  const access = await requireAccess({ staffOnly: true, strict: true });
+  if (!access.ok) return access.response;
   if (!OPENTABLE.live) {
     return NextResponse.json({ live: false, message: 'OpenTable not configured.' });
   }

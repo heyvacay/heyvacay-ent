@@ -14,6 +14,7 @@
 
 import type { ReserveArgs } from '@/components/hotels/RoomCard';
 import type { HotelDetailData } from './search';
+import { companyHeaders } from './companyContext';
 
 export interface LiveGuest {
   firstName: string;
@@ -141,7 +142,7 @@ async function postJson(
 ): Promise<{ ok: boolean; status: number; data: Record<string, unknown> }> {
   const res = await fetch(path, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', ...companyHeaders() },
     body: JSON.stringify(body),
   });
   const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
@@ -349,7 +350,9 @@ export async function pollStatus(
   const maxPolls = opts.maxPolls ?? 25;
   const delays = [2000, 3000, 5000, 8000];
   for (let i = 0; i < maxPolls; i++) {
-    const res = await fetch(`/api/bookings/status?ref=${encodeURIComponent(bookingRef)}`);
+    const res = await fetch(`/api/bookings/status?ref=${encodeURIComponent(bookingRef)}`, {
+      headers: companyHeaders(),
+    });
     const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
     const status = str(data.status, 'processing');
     if (TERMINAL_OK.has(status)) return { status, ok: true, failed: false };

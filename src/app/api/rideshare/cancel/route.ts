@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { requireAccess } from '@/lib/auth/tenant.server';
 import { uberCancel } from '@/lib/integrations/uber.server';
 import { lyftCancel } from '@/lib/integrations/lyft.server';
 
@@ -7,6 +8,8 @@ export const dynamic = 'force-dynamic';
 
 /** POST /api/rideshare/cancel { provider, id } */
 export async function POST(req: Request) {
+  const access = await requireAccess();
+  if (!access.ok) return access.response;
   let b: { provider?: string; id?: string };
   try {
     b = await req.json();

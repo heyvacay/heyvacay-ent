@@ -13,8 +13,8 @@ import {
   type SharedInvoice,
 } from '@/lib/sharedInvoices';
 import { buildDemoInvoices, DEMO_INVOICE_COMPANIES } from '@/lib/invoiceSeed';
-import { authorizeCompany } from '@/lib/auth/tenant.server';
-import { getSession } from '@/lib/auth/session.server';
+import { authorizeCompany, requireAccess } from '@/lib/auth/tenant.server';
+import { validateProofDataUrl } from '@/lib/files/proofFile';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -27,8 +27,13 @@ export const dynamic = 'force-dynamic';
  *
  *   GET  ?companyId=…              → { invoices }
  *   GET  ?companyIds=a,b,c         → { byCompany: { a: [...], … } }
- *   GET  ?companyId=…&proofId=…    → { proof: { dataUrl } }
+ *   GET  ?companyId=…&proofId=…    → { proof: { dataUrl, type } }  (PDF/PNG/JPEG/WebP only)
+ *   GET  ?companyId=…&proofId=…&raw=1[&download=1] → the file itself, with a
+ *        safe Content-Type, nosniff, a sandboxing CSP and Content-Disposition
  *   POST { companyId, invoiceId, op, actor } → { invoice }
+ *
+ * Customer-side writes (report a payment) need a company ADMIN when signed in;
+ * a signed-in customer can never act as HeyVacay.
  *
  * Writes are OPERATIONS applied to the latest stored record (never a blind
  * overwrite), so a customer reporting a payment and a rep confirming one can't
@@ -98,7 +103,17 @@ export async function GET(req: Request) {
         proofId
       );
       if (!proof) return NextResponse.json({ error: 'Not found.' }, { status: 404 });
-      return NextResponse.json({ proof }, { headers: { 'Cache-Control': 'private, max-age=3600' } });
+      // Re-validate on the way out: files stored before the type rules (e.g. an
+      // SVG) are never served.
+      const valid = validateProofDataUrl(proof.dataUrl);
+      if (!valid) return NextResponse.json({ error: 'File type not allowed.' }, { status: 415 });
+      if (url.searchParams.get('raw') === '1') {
+        return rawProof(valid.dataUrl, valid.type, proofId, url.searchParams.get('download') === '1');
+      }
+      return NextResponse.json(
+        { proof: { id: proof.id, dataUrl: valid.dataUrl, type: valid.type } },
+        { headers: { 'Cache-Control': 'private, max-age=3600', 'X-Content-Type-Options': 'nosniff' } }
+      );
     }
     if (many.length) {
       const entries = await Promise.all(
@@ -113,6 +128,28 @@ export async function GET(req: Request) {
   } catch {
     return NextResponse.json({ invoices: [], byCompany: {} });
   }
+}
+
+/** Serve a validated proof as a file the browser can't execute. */
+function rawProof(dataUrl: string, type: string, id: string, download: boolean): Response {
+  const b64 = dataUrl.slice(dataUrl.indexOf(',') + 1);
+  const bytes = Buffer.from(b64, 'base64');
+  const ext = type === 'application/pdf' ? 'pdf' : type.split('/')[1] === 'jpeg' ? 'jpg' : type.split('/')[1];
+  const safeId = id.replace(/[^A-Za-z0-9_-]/g, '').slice(0, 60) || 'proof';
+  // PDFs always download (browser PDF viewers don't run under a sandbox CSP);
+  // images may render inline, sandboxed.
+  const inline = !download && type !== 'application/pdf';
+  return new Response(bytes, {
+    headers: {
+      'Content-Type': type,
+      'Content-Length': String(bytes.length),
+      'Content-Disposition': `${inline ? 'inline' : 'attachment'}; filename="${safeId}.${ext}"`,
+      'X-Content-Type-Options': 'nosniff',
+      'Content-Security-Policy': "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; sandbox",
+      'Cross-Origin-Resource-Policy': 'same-origin',
+      'Cache-Control': 'private, no-store',
+    },
+  });
 }
 
 const CUSTOMER_OPS = new Set<InvoiceOp['type']>(['report_payment']);
@@ -137,13 +174,21 @@ export async function POST(req: Request) {
   if (!companyId || !invoiceId || !op?.type) {
     return NextResponse.json({ error: 'companyId, invoiceId and op are required.' }, { status: 400 });
   }
-  const denied = await authorizeCompany(companyId);
-  if (denied) return denied;
+  const access = await requireAccess({ companyId });
+  if (!access.ok) return access.response;
   // A signed-in CUSTOMER can never act as HeyVacay (e.g. confirm their own
-  // payment or delete an invoice), whatever the request claims.
-  const session = await getSession();
-  if (session && actor.side === 'heyvacay') {
-    return NextResponse.json({ error: 'Not allowed.' }, { status: 403 });
+  // payment or delete an invoice), whatever the request claims — and only a
+  // company admin may act on invoices from the customer side.
+  if (access.actor.kind === 'user') {
+    if (actor.side === 'heyvacay') {
+      return NextResponse.json({ error: 'Not allowed.' }, { status: 403 });
+    }
+    if (actor.side === 'customer' && !access.actor.admin) {
+      return NextResponse.json({ error: 'Only a company admin can do that.' }, { status: 403 });
+    }
+    // The acting customer is the signed-in user, not whatever the body claims.
+    actor.name = access.actor.session.name || actor.name;
+    actor.email = access.actor.session.email;
   }
   if (actor.side === 'customer' && !CUSTOMER_OPS.has(op.type)) {
     return NextResponse.json({ error: 'Not allowed.' }, { status: 403 });
@@ -156,22 +201,33 @@ export async function POST(req: Request) {
   }
 
   // Proof of payment: validate, store separately, keep only metadata on the invoice.
+  let pendingProof: { id: string; dataUrl: string } | null = null;
   if (op.type === 'report_payment' && op.report?.proof) {
     const p = op.report.proof;
-    const dataUrl = String(p.dataUrl || '');
-    if (dataUrl) {
-      if (!/^data:(image\/(png|jpe?g|webp|gif|svg\+xml)|application\/pdf)[;,]/i.test(dataUrl)) {
-        return NextResponse.json({ error: 'Proof must be an image or a PDF.' }, { status: 400 });
-      }
-      if (dataUrl.length > MAX_PROOF_CHARS) {
+    const raw = String(p.dataUrl || '');
+    if (raw) {
+      if (raw.length > MAX_PROOF_CHARS) {
         return NextResponse.json(
           { error: 'Proof file is too large (max ~300 KB). Try a screenshot instead.' },
           { status: 413 }
         );
       }
-      const id = String(p.id || `proof_${Date.now().toString(36)}`);
-      await putCollectionItem(proofPk(companyId), PROOF_PREFIX, id, { id, dataUrl });
-      op.report.proof = { id, name: String(p.name || 'proof').slice(0, 160), type: String(p.type || ''), size: Number(p.size) || 0 };
+      // Only PDF / PNG / JPEG / WebP, and the bytes must really be that type
+      // (no SVG/HTML — they can run script when a rep opens the file).
+      const valid = validateProofDataUrl(raw);
+      if (!valid) {
+        return NextResponse.json(
+          { error: 'Proof must be a PDF, PNG, JPG or WebP file.' },
+          { status: 415 }
+        );
+      }
+      const id = String(p.id || '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 60) || `proof_${Date.now().toString(36)}`;
+      pendingProof = { id, dataUrl: valid.dataUrl }; // stored once the op succeeds
+      const name = String(p.name || 'proof').replace(/[\u0000-\u001f<>"]/g, '').slice(0, 160) || 'proof';
+      op.report.proof = { id, name, type: valid.type, size: Number(p.size) || 0 };
+    } else {
+      // Metadata without a file can't claim an arbitrary type either.
+      op.report.proof = undefined;
     }
   }
 
@@ -183,6 +239,7 @@ export async function POST(req: Request) {
         // Never trust the client for identity fields.
         next.id = invoiceId;
         next.companyId = companyId;
+        if (pendingProof) await putCollectionItem(proofPk(companyId), PROOF_PREFIX, pendingProof.id, pendingProof);
         await putCollectionItem(companyId, PREFIX, invoiceId, next);
       }
       return next ?? current;
