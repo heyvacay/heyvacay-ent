@@ -418,3 +418,33 @@ npm run lint
 - `docs/INTEGRATION-SETUP.md` — per-integration provider steps, redirect URLs,
   exact secret key names + tfvars lines.
 - `GET /api/integrations/diag` — live config + storage health, any environment.
+
+## Multi-device sync (Dec 2026)
+
+Every shared document — each company workspace (including the demo company
+`co_northwind`, which the demo login and Nova's "Northwind" now share), each
+company's events, and the Nova CRM book (+ Nova booking actions) — lives in the
+workspace DynamoDB table and syncs **per record**. Code: `src/lib/sync/`.
+
+- **Units** (`units.ts`): a document is flattened to one unit per record
+  (`c:<collection>:<id>`) and per setting (`f:<field>`); each is one row
+  (`<prefix>#<id>`, settings at `cfg#<field>`). Schemas in `schemas.ts`.
+- **Push**: the browser diffs its state against its *base* (last server copy)
+  and sends small ops — `put` new record, `patch` changed fields, `del` — to
+  `POST /api/sync`. Patches are read-modify-write with a per-row version check,
+  so two people changing different fields of one record both win.
+- **Pull**: `GET /api/sync?doc&id&rev` — a cheap counter check every 4 s while
+  visible (30 s hidden, immediately on focus); the full document only when the
+  counter moved. Incoming copies are three-way merged: untouched records take the
+  server value, locally-edited ones keep the edit (field by field).
+- **Device-only**: who you're viewing as (`activeUserId`) and the console role
+  are never synced. The "fresh company" sandbox stays local.
+- **Retired**: whole-document saves (`POST /api/workspace`,
+  `/api/workspace/events`) return 409 "reload"; `POST /api/crm` only inserts new
+  companies. Old `settings#root` rows are split into `cfg#*` rows on first touch.
+- **Permissions** (per op, `src/app/api/sync/route.ts`): company members only;
+  CRM is staff-only; non-admins can't change roles/privileges or billing; card
+  ids / SSN go to the secret store; real companies can't receive demo records.
+- **Local dev without AWS**: `WORKSPACE_STORE=memory npm start`.
+- DynamoDB actions used on the workspace table: Query, PutItem (incl.
+  conditional), BatchWriteItem — no new IAM permissions needed.

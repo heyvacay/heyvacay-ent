@@ -124,7 +124,8 @@ type DocClient = {
 let docClientPromise: Promise<DocClient | null> | null = null;
 
 async function getDocClient(): Promise<DocClient | null> {
-  if (!WORKSPACE_TABLE) return null;
+  // WORKSPACE_STORE=memory: in-process store only (local dev / tests without AWS).
+  if (!WORKSPACE_TABLE || process.env.WORKSPACE_STORE === 'memory') return null;
   if (docClientPromise) return docClientPromise;
   docClientPromise = (async () => {
     try {
@@ -191,8 +192,14 @@ function toRows(companyId: string, data: WorkspaceData): Row[] {
 /** Rebuild a workspace from its stored rows. Returns null if there's no data. */
 function fromRows(rows: Row[]): WorkspaceData | null {
   const settingsRow = rows.find((r) => r.sk === SETTINGS_SK);
-  if (!settingsRow) return null;
-  const settings = settingsRow.data as SettingsRecord;
+  // Synced settings live one per row at `cfg#<field>` (src/lib/sync); the old
+  // single settings row is only a fallback for workspaces not yet migrated.
+  const cfg = rows.filter((r) => prefixOf(r.sk) === 'cfg');
+  if (!settingsRow && !cfg.some((r) => r.sk === 'cfg#company')) return null;
+  const settings = { ...((settingsRow?.data as SettingsRecord | undefined) ?? {}) } as SettingsRecord & Record<string, unknown>;
+  for (const r of cfg) settings[String(r.sk).slice(4)] = r.data;
+  const notifRows = rows.filter((r) => prefixOf(r.sk) === 'notif');
+  if (notifRows.length) settings.notifications = notifRows.map((r) => r.data) as AppState['notifications'];
 
   const collections: Record<CollectionField, unknown[]> = {
     users: [],
@@ -237,6 +244,7 @@ function fromRows(rows: Row[]): WorkspaceData | null {
     autoPolicy: settings.autoPolicy,
     notifications: settings.notifications,
     budgetAlertsSent: settings.budgetAlertsSent,
+    checkoutFields: (settings as Record<string, unknown>).checkoutFields as AppState['checkoutFields'],
   };
   return { state, role: settings.role || 'admin' };
 }
@@ -256,6 +264,7 @@ async function queryAll(companyId: string): Promise<Row[]> {
       KeyConditionExpression: 'pk = :pk',
       ExpressionAttributeValues: { ':pk': companyId },
       ExclusiveStartKey: startKey,
+      ConsistentRead: true,
     });
     out.push(...(res.Items || []));
     startKey = res.LastEvaluatedKey;
@@ -335,18 +344,155 @@ async function writeScoped(
   } catch (err) {
     console.error('[workspace] save failed:', (err as Error)?.message);
   }
+  await bumpRev(pk);
 }
 
 /** Append a single row without deleting anything (for append-only logs). */
 async function putOne(pk: string, sk: string, data: unknown): Promise<void> {
-  memCompany(pk).set(sk, { pk, sk, data } as Row);
+  const prev = memCompany(pk).get(sk);
+  const row = { pk, sk, data, ...(typeof prev?.ord === 'number' ? { ord: prev.ord } : {}), ver: newVer() } as Row;
+  memCompany(pk).set(sk, row);
+  const doc = await getDocClient();
+  if (doc) {
+    try {
+      await doc.batchWrite({ RequestItems: { [WORKSPACE_TABLE]: [{ PutRequest: { Item: row } }] } });
+    } catch (err) {
+      console.error('[workspace] putOne failed:', (err as Error)?.message);
+    }
+  }
+  await bumpRev(pk);
+}
+
+/* ------------------------------------------------------------------ */
+/* Row-level primitives for multi-device sync (src/lib/sync)           */
+/* ------------------------------------------------------------------ */
+
+export type StoredRow = Row & { data?: unknown; ord?: number; ver?: string };
+
+const REV_SK = 'rev#root';
+export const newVer = () => `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+
+/** Every row in a partition (strongly consistent). */
+export async function queryRows(pk: string): Promise<StoredRow[]> {
+  if (!pk) return [];
+  // Strict: a failed database read must surface (the device retries) rather
+  // than serve this container's partial in-memory copy as if it were the truth.
+  return (await queryAll(pk)) as StoredRow[];
+}
+
+/** One row (strongly consistent), null when absent. */
+export async function getRow(pk: string, sk: string): Promise<StoredRow | null> {
+  const doc = await getDocClient();
+  if (!doc) return (memCompany(pk).get(sk) as StoredRow | undefined) ?? null;
+  return queryOne(doc, pk, sk);
+}
+
+/** One row by key via Query (the table's existing read permission). */
+async function queryOne(doc: DocClient, pk: string, sk: string): Promise<StoredRow | null> {
+  const res = await doc.query({
+    TableName: WORKSPACE_TABLE,
+    KeyConditionExpression: 'pk = :pk AND sk = :sk',
+    ExpressionAttributeValues: { ':pk': pk, ':sk': sk },
+    ConsistentRead: true,
+  });
+  return (res.Items?.[0] as StoredRow | undefined) ?? null;
+}
+
+/**
+ * Write a row only if it still has the version we read (`expectedVer`), or —
+ * with `expectedVer === null` — only if it doesn't exist yet. Returns false on a
+ * lost race so the caller can re-read and retry.
+ */
+export async function putRowIfVersion(row: StoredRow, expectedVer: string | null | undefined): Promise<boolean> {
+  const bucket = memCompany(row.pk);
+  const doc = await getDocClient();
+  if (!doc) {
+    const cur = bucket.get(row.sk) as StoredRow | undefined;
+    if (expectedVer === null ? !!cur : (cur?.ver ?? undefined) !== (expectedVer ?? undefined)) return false;
+    bucket.set(row.sk, row);
+    return true;
+  }
+  try {
+    await doc.put({
+      TableName: WORKSPACE_TABLE,
+      Item: row,
+      ...(expectedVer === null
+        ? { ConditionExpression: 'attribute_not_exists(sk)' }
+        : expectedVer === undefined
+          ? { ConditionExpression: 'attribute_exists(sk) AND attribute_not_exists(ver)' }
+          : { ConditionExpression: 'ver = :v', ExpressionAttributeValues: { ':v': expectedVer } }),
+    });
+    bucket.set(row.sk, row);
+    return true;
+  } catch (err) {
+    if ((err as { name?: string })?.name === 'ConditionalCheckFailedException') return false;
+    throw err;
+  }
+}
+
+/** Unconditional batch upsert / delete (new records, seeding, deletes). */
+export async function writeRows(pk: string, puts: StoredRow[], deletes: string[]): Promise<void> {
+  const bucket = memCompany(pk);
+  for (const sk of deletes) bucket.delete(sk);
+  for (const r of puts) bucket.set(r.sk, r);
   const doc = await getDocClient();
   if (!doc) return;
-  try {
-    await doc.batchWrite({ RequestItems: { [WORKSPACE_TABLE]: [{ PutRequest: { Item: { pk, sk, data } } }] } });
-  } catch (err) {
-    console.error('[workspace] putOne failed:', (err as Error)?.message);
+  const requests = [
+    ...puts.map((Item) => ({ PutRequest: { Item } })),
+    ...deletes.map((sk) => ({ DeleteRequest: { Key: { pk, sk } } })),
+  ];
+  for (const group of chunk(requests, 25)) {
+    let pending: unknown = { [WORKSPACE_TABLE]: group };
+    for (let attempt = 0; attempt < 5 && pending; attempt++) {
+      const res = (await doc.batchWrite({ RequestItems: pending })) as { UnprocessedItems?: Record<string, unknown[]> };
+      const left = res?.UnprocessedItems?.[WORKSPACE_TABLE];
+      pending = left && left.length ? { [WORKSPACE_TABLE]: left } : null;
+      if (pending) await new Promise((r) => setTimeout(r, 50 * 2 ** attempt));
+    }
   }
+}
+
+const memRev = (() => {
+  const g = globalThis as unknown as { __hvEntRev?: Map<string, number> };
+  if (!g.__hvEntRev) g.__hvEntRev = new Map();
+  return g.__hvEntRev;
+})();
+
+/** The partition's change counter: bumped after every write, so a device can
+ *  tell with one cheap read whether anything changed since it last looked. */
+export async function getRev(pk: string): Promise<number> {
+  const doc = await getDocClient();
+  if (!doc) return memRev.get(pk) ?? 0;
+  const row = await queryOne(doc, pk, REV_SK);
+  return Number((row as { rev?: number } | null)?.rev ?? 0);
+}
+
+export async function bumpRev(pk: string): Promise<number> {
+  const next = (memRev.get(pk) ?? 0) + 1;
+  memRev.set(pk, next);
+  const doc = await getDocClient();
+  if (!doc) return next;
+  // Compare-and-set with a conditional PutItem (no UpdateItem needed).
+  for (let attempt = 0; attempt < 8; attempt++) {
+    try {
+      const cur = Number(((await queryOne(doc, pk, REV_SK)) as { rev?: number } | null)?.rev ?? 0);
+      await doc.put({
+        TableName: WORKSPACE_TABLE,
+        Item: { pk, sk: REV_SK, rev: cur + 1 },
+        ConditionExpression: 'attribute_not_exists(sk) OR rev = :cur',
+        ExpressionAttributeValues: { ':cur': cur },
+      });
+      memRev.set(pk, cur + 1);
+      return cur + 1;
+    } catch (err) {
+      if ((err as { name?: string })?.name !== 'ConditionalCheckFailedException') {
+        console.error('[workspace] rev bump failed:', (err as Error)?.message);
+        return next;
+      }
+      await new Promise((r) => setTimeout(r, 10 + Math.random() * 40));
+    }
+  }
+  return next;
 }
 
 /* ------------------------------------------------------------------ */

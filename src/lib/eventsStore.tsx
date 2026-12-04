@@ -22,7 +22,11 @@ import {
   type TravelEvent,
 } from './events';
 import { uid, shortDate, time12h, whenLabel } from './format';
-import { fetchEvents, pushEvents } from './workspaceSync';
+import { SyncEngine } from './sync/client';
+import { EVENTS_SCHEMA, fromUnits, toUnits } from './sync/schemas';
+import { mergeUnits, same, type Units } from './sync/units';
+import { syncIdFor } from './sync/workspace';
+import { readExperience } from './store';
 
 // Legacy single-tenant key (default/demo workspace). Real companies use a
 // per-company key so events are isolated and sync to the shared server store.
@@ -148,7 +152,10 @@ export function EventsProvider({ children }: { children: ReactNode }) {
   const [hydrated, setHydrated] = useState(false);
   const [companyId, setCompanyId] = useState<string | undefined>(undefined);
   const loadedCompanyRef = useRef<string | null>(null);
-  const pushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const eventsRef = useRef(events);
+  eventsRef.current = events;
+  const engineRef = useRef<SyncEngine | null>(null);
+  const hadCacheRef = useRef(false);
 
   // Track the active company (same source the main workspace uses).
   useEffect(() => {
@@ -162,41 +169,60 @@ export function EventsProvider({ children }: { children: ReactNode }) {
     };
   }, []);
 
-  // Load this company's events from localStorage (instant), then — for a real
-  // company — adopt the shared server copy.
+  // Load this company's events from the local cache (instant); the sync engine
+  // below keeps them in line with the database across every device.
   useEffect(() => {
     const key = eventsKey(companyId);
-    const switching = loadedCompanyRef.current !== key;
-    if (switching) {
-      try {
-        const raw = localStorage.getItem(key);
-        setEvents(
-          migrateEvents(raw ? (JSON.parse(raw) as TravelEvent[]) : companyId ? [] : seedEvents())
-        );
-      } catch {
-        setEvents(companyId ? [] : seedEvents());
-      }
-      loadedCompanyRef.current = key;
-      setHydrated(true);
+    if (loadedCompanyRef.current === key) return;
+    let had = false;
+    try {
+      const raw = localStorage.getItem(key);
+      had = !!raw;
+      setEvents(migrateEvents(raw ? (JSON.parse(raw) as TravelEvent[]) : companyId ? [] : seedEvents()));
+    } catch {
+      setEvents(companyId ? [] : seedEvents());
     }
-    if (!companyId) return; // demo workspace stays local-only
-    let live = true;
-    (async () => {
-      const remote = await fetchEvents<TravelEvent>(companyId);
-      if (!live || loadedCompanyRef.current !== key) return;
-      if (remote) {
-        const migrated = migrateEvents(remote);
-        setEvents((cur) =>
-          JSON.stringify(cur) !== JSON.stringify(migrated) ? migrated : cur
-        );
-      }
-    })();
-    return () => {
-      live = false;
-    };
+    hadCacheRef.current = had;
+    loadedCompanyRef.current = key;
+    setHydrated(true);
   }, [companyId]);
 
-  // Persist: localStorage cache + debounced write-through to the shared store.
+  const syncId = hydrated ? syncIdFor(companyId, readExperience()) : null;
+  useEffect(() => {
+    if (!hydrated || !syncId) return;
+    const key = eventsKey(companyId);
+    const ready = () => loadedCompanyRef.current === key;
+    const units = (list: TravelEvent[]): Units => toUnits(EVENTS_SCHEMA, { events: list });
+    const eng = new SyncEngine({
+      doc: 'events',
+      id: syncId,
+      getLocal: () => (ready() ? units(eventsRef.current) : null),
+      applyRemote: (base, remote, ord) => {
+        if (!ready()) return false;
+        const local = units(eventsRef.current);
+        const merged = mergeUnits(base, local, remote);
+        if (same(merged, local)) return false;
+        setEvents((cur) => {
+          const next = fromUnits(EVENTS_SCHEMA, mergeUnits(base, units(cur), remote), { events: cur }, ord);
+          return migrateEvents(next.events as TravelEvent[]);
+        });
+        return true;
+      },
+      firstSync: hadCacheRef.current ? 'legacy' : 'adopt',
+    });
+    engineRef.current = eng;
+    eng.start();
+    const flush = () => eng.flush(true);
+    window.addEventListener('pagehide', flush);
+    return () => {
+      window.removeEventListener('pagehide', flush);
+      eng.flush(true);
+      eng.stop();
+      if (engineRef.current === eng) engineRef.current = null;
+    };
+  }, [hydrated, syncId, companyId]);
+
+  // Local cache + tell the engine there's something to send.
   useEffect(() => {
     if (!hydrated) return;
     const key = eventsKey(companyId);
@@ -206,12 +232,7 @@ export function EventsProvider({ children }: { children: ReactNode }) {
     } catch {
       /* ignore */
     }
-    if (companyId) {
-      if (pushTimerRef.current) clearTimeout(pushTimerRef.current);
-      pushTimerRef.current = setTimeout(() => {
-        if (loadedCompanyRef.current === key) void pushEvents(companyId, events);
-      }, 1200);
-    }
+    engineRef.current?.localChanged();
   }, [events, hydrated, companyId]);
 
   const eventById = useCallback((id: string) => events.find((e) => e.id === id), [events]);

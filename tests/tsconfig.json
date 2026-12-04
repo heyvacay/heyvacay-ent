@@ -17,6 +17,7 @@
     "integrations.test.ts",
     "budgetPeriod.test.ts",
     "money.test.ts",
-    "domainJoin.test.ts"
+    "domainJoin.test.ts",
+    "sync.test.ts"
   ]
 }

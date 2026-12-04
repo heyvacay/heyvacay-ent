@@ -68,7 +68,10 @@ import { syncMemberAccess } from './auth/client';
 import { notifyChat } from './notify';
 import { type DunningState } from './dunning';
 import { useInvoiceDunning } from './invoiceSync';
-import { fetchWorkspace, pushWorkspace } from './workspaceSync';
+import { SyncEngine, type SyncStatus } from './sync/client';
+import { mergeWorkspace, seedWorkspace, syncIdFor, workspaceSortKeys, workspaceUnits } from './sync/workspace';
+import { fetchSnapshot, sendOps } from './sync/client';
+import { diffUnits } from './sync/units';
 import { belongsTo, isDemoCompany, stripDemoRecords } from './tenantGuard';
 import { companyTimeZone } from './dates';
 import { bookingSpendDay, budgetPeriodFor, budgetWindow, spendForPeriod } from './budgetPeriod';
@@ -196,87 +199,8 @@ export function provisionSignupCompany(
   } catch {
     /* ignore storage errors — the server copy below still lands */
   }
-  void pushWorkspace(ctx.id, state, 'admin');
+  void seedWorkspace(ctx.id, state);
   return state;
-}
-
-/**
- * When the shared server workspace is adopted, it must NOT clobber records the
- * current device just created and hasn't synced yet. A freshly-booked trip that
- * needs approval (status 'pending_approval') is only in local state + the fast
- * localStorage cache until the debounced push lands; if a slightly-stale remote
- * arrives first, a wholesale replace would make that trip vanish from both "My
- * trips" and "Pending approvals". So for the user-append collections, we take
- * remote as the source of truth for shared edits (e.g. an approval decided
- * elsewhere, matched by id) but KEEP any local-only records remote hasn't caught
- * up on. Nothing here hard-deletes, so this can't resurrect a removed record.
- */
-function reconcileRemote(local: AppState, remote: AppState): AppState {
-  // Never carry records across companies: if what's on screen isn't this
-  // company's workspace, the server copy wins outright.
-  if (!remote.company?.id || !belongsTo(local, remote.company.id)) return stripDemoRecords(remote);
-  const keepLocalOnly = <T extends { id: string }>(
-    remoteArr: T[] | undefined,
-    localArr: T[] | undefined,
-  ): T[] | undefined => {
-    const r = remoteArr ?? [];
-    const l = localArr ?? [];
-    if (r.length === 0 && l.length === 0) return remoteArr; // preserve original shape (maybe undefined)
-    const remoteIds = new Set(r.map((x) => x.id));
-    const localOnly = l.filter((x) => !remoteIds.has(x.id));
-    // Prepend local-only (most-recently created) so new trips stay at the top.
-    return localOnly.length ? [...localOnly, ...r] : r;
-  };
-  return stripDemoRecords(preserveConfig(local, {
-    ...remote,
-    bookings: keepLocalOnly(remote.bookings, local.bookings) ?? remote.bookings,
-    expenses: keepLocalOnly(remote.expenses, local.expenses) ?? remote.expenses,
-    points: keepLocalOnly(remote.points, local.points) ?? remote.points,
-    policyChangeRequests: keepLocalOnly(remote.policyChangeRequests, local.policyChangeRequests),
-    tripPlans: keepLocalOnly(remote.tripPlans, local.tripPlans),
-    expensePreApprovals: keepLocalOnly(remote.expensePreApprovals, local.expensePreApprovals),
-    expenseDrafts: keepLocalOnly(remote.expenseDrafts, local.expenseDrafts),
-  }));
-}
-
-/**
- * Admin-owned *configuration* must not be reverted when we adopt an external
- * copy of the workspace — a slightly-stale server pull, or (more commonly) a
- * write the Nova CRM made for an unrelated reason (e.g. sending/approving KYC),
- * which fires `hv-view-as-change` and makes the customer tab re-read a copy that
- * predates the admin's latest settings. Root cause of three reported bugs:
- *   - the guided-setup wizard re-appearing after it was completed,
- *   - the company "approval required" mode silently reverting (so approval-
- *     required bookings stopped routing to Approvals),
- *   - budget edits "not reflecting".
- * We keep the local value ONLY when the incoming copy is clearly behind (a
- * completed setup vs. an uncompleted one; a non-empty budget/policy list vs. an
- * empty one; a stricter approval mode vs. the default). A genuine cross-device
- * change (which carries real, non-empty values) still wins.
- */
-function preserveConfig(local: AppState, next: AppState): AppState {
-  const curSetup = local.company?.setup;
-  const nextSetup = next.company?.setup;
-  // A completed setup is sticky: never let an uncompleted copy re-open the wizard.
-  const setup = curSetup?.completedAt && !nextSetup?.completedAt ? curSetup : nextSetup;
-  // Keep a non-default company approval mode if the incoming copy is default/open.
-  const nextMode = next.company?.approvalMode;
-  const curMode = local.company?.approvalMode;
-  const approvalMode =
-    curMode && curMode !== 'open' && (!nextMode || nextMode === 'open') ? curMode : nextMode;
-  const company = { ...next.company, setup, approvalMode };
-  const keepIfIncomingEmpty = <T,>(cur: T[] | undefined, inc: T[] | undefined) =>
-    (inc?.length ?? 0) === 0 && (cur?.length ?? 0) > 0 ? cur : inc;
-  return {
-    ...next,
-    company,
-    budgets: keepIfIncomingEmpty(local.budgets, next.budgets) ?? next.budgets,
-    policies: keepIfIncomingEmpty(local.policies, next.policies) ?? next.policies,
-    departmentApprovalModes:
-      next.departmentApprovalModes && Object.keys(next.departmentApprovalModes).length === 0
-        ? local.departmentApprovalModes
-        : next.departmentApprovalModes,
-  };
 }
 
 /**
@@ -695,6 +619,10 @@ export interface StoreApi {
   markExpenseUnsynced: (id: string) => void;
   syncAllApproved: () => void;
   reset: () => void;
+  /** Multi-device sync state of this workspace ('saved' = in the database). */
+  syncStatus: SyncStatus;
+  /** Check for changes from other devices right now. */
+  refreshSync: () => void;
   // --- expenses v2: itemized, drafts, pre-approvals, auto-approval ---
   /** Company expense policy with every field defaulted. */
   expenseSettings: ExpenseSettings;
@@ -763,15 +691,12 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   // The storage key that's currently loaded into `state`, so the persist
   // effect never writes one account's data under another's key mid-switch.
   const loadedKeyRef = useRef<string | null>(null);
-  // Debounce timer for pushing the workspace to the shared server store.
-  const pushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  // Monotonic revision of the local state (ms epoch, bumped on every save). Any
-  // state we ADOPT from elsewhere (another tab's `storage` event, a view-as/CRM
-  // re-read, or the async server pull) must carry a strictly-newer rev, so a
-  // slightly-stale snapshot can never revert an edit the user just made. This is
-  // the guard that makes "click Save and it sticks" true for budgets, approval
-  // mode, policies — everything.
-  const revRef = useRef<number>(0);
+  // Whether this account had a local copy when it loaded — decides how the very
+  // first server sync treats local data (see SyncEngine firstSync).
+  const hadCacheRef = useRef(false);
+  // Multi-device sync engine for the loaded workspace (src/lib/sync).
+  const engineRef = useRef<SyncEngine | null>(null);
+  const [syncStatus, setSyncStatus] = useState<SyncStatus>('idle');
 
   // Read the active account + rep-viewing flag from storage.
   useEffect(() => {
@@ -800,54 +725,38 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     };
   }, []);
 
-  // Load the active account's workspace whenever it changes. Each company id
-  // maps to its own localStorage key (acctKey); the default login uses the
-  // experience-aware base (demo seed, or a fresh empty company).
+  // Load the active account's workspace whenever it changes: the local copy
+  // first (instant), then the sync engine below brings it in line with the
+  // server and keeps it there.
   useEffect(() => {
     if (!accountRead) return;
     const key = acctKey(activeAccount?.id);
     const switching = loadedKeyRef.current !== key;
-    const base = () =>
-      activeAccount?.id ? seedAccount(activeAccount) : defaultBase();
-    try {
-      const raw = localStorage.getItem(key);
-      let parsed = raw ? (JSON.parse(raw) as { state?: AppState; role?: Role; rev?: number }) : null;
-      // A cached copy under this account's key that belongs to a DIFFERENT
-      // company (or is a partial stub) is never shown — discard it.
-      if (parsed?.state && activeAccount?.id && !belongsTo(parsed.state, activeAccount.id)) {
-        localStorage.removeItem(key);
-        parsed = null;
-      }
-      if (parsed) {
-        const nextState = parsed.state ? mergeLoaded(parsed.state) : base();
-        if (switching) {
-          // New account → load it wholesale and adopt its revision.
-          setState(nextState);
+    if (switching) {
+      const base = () => (activeAccount?.id ? seedAccount(activeAccount) : defaultBase());
+      let had = false;
+      try {
+        const raw = localStorage.getItem(key);
+        const parsed = raw ? (JSON.parse(raw) as { state?: AppState; role?: Role }) : null;
+        // A cached copy under this key that belongs to a DIFFERENT company (or
+        // is a partial stub) is never shown — discard it.
+        if (parsed?.state && activeAccount?.id && !belongsTo(parsed.state, activeAccount.id)) {
+          localStorage.removeItem(key);
+        } else if (parsed?.state) {
+          setState(mergeLoaded(parsed.state));
           setRole(parsed.role ?? 'admin');
-          revRef.current = parsed.rev ?? 0;
-        } else if ((parsed.rev ?? 0) > revRef.current) {
-          // SAME account, and the stored copy is strictly NEWER than ours — e.g.
-          // another tab or the Nova CRM wrote it. Adopt it (keeping local-only
-          // records), and move our revision up. A copy that is same-or-older than
-          // ours is ignored, so re-read events can never revert a fresh edit.
-          revRef.current = parsed.rev ?? revRef.current;
-          setState((cur) => {
-            const merged = preserveConfig(cur, nextState);
-            return JSON.stringify(cur) !== JSON.stringify(merged) ? merged : cur;
-          });
-          if (parsed.role) setRole((r) => (r !== parsed.role ? (parsed.role as Role) : r));
+          had = true;
         }
-      } else if (switching) {
+      } catch {
+        /* fall through to the base */
+      }
+      if (!had) {
         setState(base());
         setRole('admin');
       }
-    } catch {
-      if (switching) {
-        setState(base());
-        setRole('admin');
-      }
+      hadCacheRef.current = had;
+      loadedKeyRef.current = key;
     }
-    loadedKeyRef.current = key;
     // A real login points us at a user for this account (see commitRealLogin).
     const hintRole = loginHintRole(activeAccount?.id ?? null);
     if (hintRole) setRole(hintRole);
@@ -855,99 +764,78 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     if (switching) setHydrated(true);
   }, [activeAccount, accountRead]);
 
-  // Multi-device sync: for a real company (has an id), the server workspace is
-  // the source of truth. After the fast local load above, fetch the shared
-  // workspace and adopt it if present; if there's none yet (first device for
-  // this company), our local state is pushed up by the persist effect below.
+  // Multi-device sync. Every workspace — a real company or the shared demo
+  // company — lives in the database; this device keeps a cache and pushes only
+  // what it changed, and picks up other devices' changes within seconds.
+  const syncId = accountRead
+    ? syncIdFor(activeAccount?.id, typeof window === 'undefined' ? 'demo' : readExperience())
+    : null;
+  const loadedCompanyId = state.company?.id;
   useEffect(() => {
-    const id = activeAccount?.id;
-    if (!id) return; // default/demo workspace stays local-only
-    const key = acctKey(id);
-    let live = true;
-    (async () => {
-      const remote = await fetchWorkspace(id);
-      if (!live || loadedKeyRef.current !== key) return; // account switched meanwhile
-      if (remote?.state && belongsTo(remote.state, id)) {
-        const base = mergeLoaded(remote.state);
-        setState((cur) => {
-          // Adopt remote, but keep local-only records (e.g. a just-created
-          // pending-approval trip) the stale remote hasn't caught up on.
-          const merged = applyLoginHint(reconcileRemote(cur, base), id);
-          return JSON.stringify(cur) !== JSON.stringify(merged) ? merged : cur;
-        });
-        if (remote.role) setRole((r) => (r !== remote.role ? remote.role : r));
-        // A fresh sign-in may only know a placeholder name for the company —
-        // take the real one from the server.
-        const realName = remote.state.company?.name;
-        if (realName && (!activeAccount?.name || activeAccount.name === 'Your company')) {
-          try {
-            localStorage.setItem('hv_ent_active_account', JSON.stringify({ ...activeAccount, name: realName }));
-            window.dispatchEvent(new Event('hv-account-change'));
-          } catch {
-            /* ignore */
-          }
-        }
-      }
-    })();
+    if (!hydrated || !syncId || loadedCompanyId !== syncId) return;
+    const key = acctKey(activeAccount?.id);
+    const ready = () => loadedKeyRef.current === key && belongsTo(stateRef.current, syncId);
+    const finish = (s: AppState) => applyLoginHint(mergeLoaded(s), activeAccount?.id ?? null);
+    const eng = new SyncEngine({
+      doc: 'workspace',
+      id: syncId,
+      getLocal: () => (ready() ? workspaceUnits(stateRef.current) : null),
+      sortKeys: (newKeys, ord) => workspaceSortKeys(stateRef.current, ord, newKeys),
+      applyRemote: (base, remote, ord) => {
+        if (!ready()) return false;
+        const probe = mergeWorkspace(stateRef.current, base, remote, ord, finish);
+        if (probe === stateRef.current) return false;
+        setState((c) => (belongsTo(c, syncId) ? mergeWorkspace(c, base, remote, ord, finish) : c));
+        return true;
+      },
+      firstSync: hadCacheRef.current ? 'legacy' : 'adopt',
+      onStatus: setSyncStatus,
+    });
+    engineRef.current = eng;
+    eng.start();
+    // Send anything pending before the page goes away (keepalive request).
+    const flush = () => eng.flush(true);
+    const onHide = () => {
+      if (document.visibilityState === 'hidden') flush();
+    };
+    window.addEventListener('pagehide', flush);
+    document.addEventListener('visibilitychange', onHide);
     return () => {
-      live = false;
+      window.removeEventListener('pagehide', flush);
+      document.removeEventListener('visibilitychange', onHide);
+      eng.flush(true);
+      eng.stop();
+      if (engineRef.current === eng) engineRef.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeAccount?.id]);
+  }, [hydrated, syncId, loadedCompanyId]);
 
-  // Persist to the CURRENTLY loaded account's key only — localStorage for an
-  // instant local cache, and (for a real company) a debounced write-through to
-  // the shared server workspace so other devices pick it up.
+  // Keep the local cache current and tell the engine there's something to send.
   useEffect(() => {
     if (!hydrated) return;
     const key = acctKey(activeAccount?.id);
     if (loadedKeyRef.current !== key) return; // mid-switch; skip
-    // Stamp this save with a fresh revision so no older snapshot can revert it.
-    const rev = Math.max(Date.now(), revRef.current + 1);
-    revRef.current = rev;
     try {
-      localStorage.setItem(key, JSON.stringify({ state, role, rev }));
+      localStorage.setItem(key, JSON.stringify({ state, role }));
     } catch {
       /* ignore */
     }
-    const id = activeAccount?.id;
-    if (id) {
-      if (pushTimerRef.current) clearTimeout(pushTimerRef.current);
-      pushTimerRef.current = setTimeout(() => {
-        // Guard again at fire time: don't write one account under another.
-        if (loadedKeyRef.current === key && belongsTo(state, id)) void pushWorkspace(id, stripDemoRecords(state), role);
-      }, 1200);
-    }
+    engineRef.current?.localChanged();
   }, [state, role, hydrated, activeAccount]);
 
-  // Flush the latest workspace immediately when the page is hidden/unloaded, so
-  // an action taken right before a hard navigation (e.g. booking a trip that
-  // needs approval, then the confirm page doing a full-page redirect) still
-  // reaches the server instead of being lost with the cancelled 1.2s debounce.
-  // pushWorkspace uses keepalive, so the request survives the unload.
-  const latestSyncRef = useRef({ state, role });
-  latestSyncRef.current = { state, role };
+  // A fresh sign-in may only know a placeholder company name — take the real
+  // one once the workspace has it.
   useEffect(() => {
-    const flush = () => {
-      const id = activeAccount?.id;
-      if (!id || loadedKeyRef.current !== acctKey(id)) return;
-      if (pushTimerRef.current) {
-        clearTimeout(pushTimerRef.current);
-        pushTimerRef.current = null;
-      }
-      void pushWorkspace(id, latestSyncRef.current.state, latestSyncRef.current.role);
-    };
-    const onVisibility = () => {
-      if (document.visibilityState === 'hidden') flush();
-    };
-    window.addEventListener('pagehide', flush);
-    document.addEventListener('visibilitychange', onVisibility);
-    return () => {
-      window.removeEventListener('pagehide', flush);
-      document.removeEventListener('visibilitychange', onVisibility);
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeAccount?.id]);
+    const realName = state.company?.name;
+    if (!activeAccount?.id || !realName || state.company?.id !== activeAccount.id) return;
+    if (activeAccount.name && activeAccount.name !== 'Your company') return;
+    try {
+      localStorage.setItem('hv_ent_active_account', JSON.stringify({ ...activeAccount, name: realName }));
+      window.dispatchEvent(new Event('hv-account-change'));
+    } catch {
+      /* ignore */
+    }
+  }, [state.company?.name, state.company?.id, activeAccount]);
 
   // The state exposed to the app. The persisted workspace already carries the
   // right company identity; we re-overlay name/domain so CRM renames show live.
@@ -2812,6 +2700,20 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const reset = useCallback(() => {
+    void (async () => {
+      // The demo company is shared in the database: put it back to the seed
+      // for everyone (only the differences are sent).
+      if (syncIdFor(activeAccount?.id, readExperience()) === SEED.company.id) {
+        engineRef.current?.stop();
+        const snap = await fetchSnapshot('workspace', SEED.company.id);
+        if (snap) await sendOps('workspace', SEED.company.id, diffUnits(snap.units, workspaceUnits(SEED)));
+      }
+      resetLocal();
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeAccount?.id]);
+
+  const resetLocal = () => {
     try {
       // Reset the whole demo in one go — customer app AND the Nova CRM — plus
       // any "view as company" overlay, then reload so every provider reseeds.
@@ -2822,7 +2724,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       // Clear every per-company workspace we isolated.
       for (let i = localStorage.length - 1; i >= 0; i--) {
         const k = localStorage.key(i);
-        if (k && k.startsWith('hv_ent_acct_')) localStorage.removeItem(k);
+        if (k && (k.startsWith('hv_ent_acct_') || k.startsWith('hv_sync_'))) localStorage.removeItem(k);
       }
       sessionStorage.removeItem('hv_view_as');
       sessionStorage.removeItem('hv_view_as_ctx');
@@ -2832,7 +2734,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     setState(SEED);
     setRole('admin');
     if (typeof window !== 'undefined') window.location.href = '/app';
-  }, []);
+  };
 
   // ---- Auto policies + budget alerts (engine in ./autoPolicy) ----
   const runBudgetGuard: StoreApi['runBudgetGuard'] = useCallback(() => {
@@ -2954,6 +2856,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     markExpenseUnsynced,
     syncAllApproved,
     reset,
+    syncStatus,
+    refreshSync: () => engineRef.current?.refresh(),
     expenseSettings,
     updateExpenseSettings,
     saveExpenseDraft,

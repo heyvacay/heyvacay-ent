@@ -11,7 +11,7 @@
 import { SEED } from './seed';
 import { belongsTo, stripDemoRecords } from './tenantGuard';
 import { todayISO } from './format';
-import { pushWorkspace, type SyncRole } from './workspaceSync';
+import { updateWorkspace } from './sync/workspace';
 import type { AppState, Billing, KycStatus, Role } from './types';
 
 const acctKey = (id: string) => `hv_ent_acct_${id}`;
@@ -29,28 +29,12 @@ export function readAccountState(companyId: string): AppState | null {
   }
 }
 
-function writeAccountState(companyId: string, state: AppState, role: Role = 'admin') {
-  try {
-    localStorage.setItem(acctKey(companyId), JSON.stringify({ state, role }));
-    // Nudge any open workspace tab for this account to reload.
-    window.dispatchEvent(new Event('hv-view-as-change'));
-  } catch {
-    /* ignore */
-  }
-  // Push to the shared server workspace too, so an action a rep takes from the
-  // CRM (e.g. approving a company's KYC → Net 30 goes live) actually reaches the
-  // CUSTOMER's device, not just the rep's browser. Best-effort; needs the
-  // workspace DynamoDB table (created by terraform) to persist across devices.
-  void pushWorkspace(companyId, state, role as SyncRole);
-}
-
-/** Load the account, seeding a fresh isolated workspace if none exists yet. */
-export function ensureAccount(
+/** A brand-new, empty workspace for a company (used when Nova acts on a
+ *  company that has no workspace in the database yet). */
+function newAccountState(
   companyId: string,
   identity: { name: string; domain?: string }
 ): AppState {
-  const existing = readAccountState(companyId);
-  if (existing) return existing;
   // A brand-new company gets the seed's STRUCTURE (default policies, settings)
   // but none of the demo company's people, trips, budgets or history.
   const seeded: AppState = stripDemoRecords({
@@ -74,7 +58,6 @@ export function ensureAccount(
     autoPolicy: undefined,
     budgetAlertsSent: {},
   });
-  writeAccountState(companyId, seeded);
   return seeded;
 }
 
@@ -88,8 +71,10 @@ export function crmSendKyc(
   companyId: string,
   identity: { name: string; domain?: string },
   repName: string
-): AppState {
-  const s = ensureAccount(companyId, identity);
+): Promise<AppState | null> {
+  // Applied to the server's copy (only the change is sent), so the customer's
+  // devices see it on their next sync — never a stale copy from this browser.
+  return updateWorkspace(companyId, (s) => {
   const owner =
     s.users.find((u) => u.role === 'admin' && u.superAdmin) ??
     s.users.find((u) => u.role === 'admin') ??
@@ -108,8 +93,8 @@ export function crmSendKyc(
       },
     },
   };
-  writeAccountState(companyId, next);
   return next;
+  }, () => newAccountState(companyId, identity));
 }
 
 /** Move the KYC through review from the CRM. On 'approved', Net 30 goes live. */
@@ -118,9 +103,8 @@ export function crmSetKycStatus(
   status: KycStatus,
   reviewer: string,
   comment?: string
-): AppState | null {
-  const s = readAccountState(companyId);
-  if (!s) return null;
+): Promise<AppState | null> {
+  return updateWorkspace(companyId, (s) => {
   const prev = s.billing?.netKyc;
   if (!prev) return null;
   const now = todayISO();
@@ -140,8 +124,8 @@ export function crmSetKycStatus(
       },
     },
   };
-  writeAccountState(companyId, next);
   return next;
+  }, () => newAccountState(companyId, { name: 'Company' }));
 }
 
 // Invoice payment status now lives in the shared invoice store

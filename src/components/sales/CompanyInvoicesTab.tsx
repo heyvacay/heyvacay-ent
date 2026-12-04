@@ -13,11 +13,17 @@ export function CompanyInvoicesTab({ companyId, companyName }: { companyId: stri
   useEffect(() => {
     setState(readAccountState(companyId));
     let live = true;
-    void fetchWorkspace(companyId).then((w) => {
-      if (live && w?.state) setState(w.state);
-    });
+    const load = () =>
+      void fetchWorkspace(companyId).then((w) => {
+        if (live && w?.state) setState(w.state);
+      });
+    load();
+    const t = setInterval(load, 15000);
+    window.addEventListener('focus', load);
     return () => {
       live = false;
+      clearInterval(t);
+      window.removeEventListener('focus', load);
     };
   }, [companyId]);
 

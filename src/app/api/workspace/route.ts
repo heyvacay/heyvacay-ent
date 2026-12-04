@@ -1,9 +1,7 @@
 import { NextResponse } from 'next/server';
-import { loadWorkspace, saveWorkspace } from '@/lib/workspaceStore.server';
-import type { AppState } from '@/lib/types';
+import { loadWorkspace } from '@/lib/workspaceStore.server';
 import { requireAccess } from '@/lib/auth/tenant.server';
-import { redactWorkspace, sanitizeIncomingWorkspace } from '@/lib/workspaceSecrets.server';
-import { syncDomainClaims } from '@/lib/auth/domainJoin.server';
+import { redactWorkspace } from '@/lib/workspaceSecrets.server';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -39,38 +37,14 @@ export async function GET(req: Request) {
   }
 }
 
-export async function POST(req: Request) {
-  let body: { companyId?: string; state?: AppState; role?: 'admin' | 'booker' | 'employee' };
-  try {
-    body = await req.json();
-  } catch {
-    return NextResponse.json({ error: 'Invalid request body.' }, { status: 400 });
-  }
-  const companyId = String(body.companyId || '');
-  if (!companyId || !body.state) {
-    return NextResponse.json({ error: 'companyId and state are required.' }, { status: 400 });
-  }
-  const access = await requireAccess({ companyId });
-  if (!access.ok) return access.response;
-  try {
-    const stored = await loadWorkspace(companyId).catch(() => null);
-    const state = await sanitizeIncomingWorkspace(companyId, body.state, stored?.state ?? null, access.actor);
-    // People are never deleted (only deactivated), so a member the server has
-    // but this browser doesn't — someone who just joined or was added from
-    // another device — is kept instead of being wiped by a stale full save.
-    if (stored?.state?.users?.length) {
-      const incoming = new Set((state.users ?? []).map((u) => u.id));
-      const missing = stored.state.users.filter((u) => !incoming.has(u.id));
-      if (missing.length) state.users = [...(state.users ?? []), ...missing];
-    }
-    await saveWorkspace(companyId, { state, role: body.role || 'admin' });
-    // Domain self-join: claim / switch the company's join domains to match.
-    await syncDomainClaims(companyId, state, access.actor).catch((err) =>
-      console.warn('[domain-join] sync failed', (err as Error)?.message),
-    );
-    return NextResponse.json({ ok: true });
-  } catch (err) {
-    const msg = (err as Error)?.message || 'Save failed.';
-    return NextResponse.json({ error: msg }, { status: /different company/i.test(msg) ? 409 : 500 });
-  }
+/**
+ * Whole-workspace saves are retired: devices sync per record through /api/sync,
+ * so one device's outdated copy can never overwrite another's changes. A tab
+ * still running the old code gets told to reload.
+ */
+export async function POST() {
+  return NextResponse.json(
+    { error: 'This page is out of date — reload to keep saving.', reload: true },
+    { status: 409 },
+  );
 }

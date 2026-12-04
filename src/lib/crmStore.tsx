@@ -38,7 +38,9 @@ import {
 } from './crm';
 import { todayISO, uid } from './format';
 import { sendEmail } from './email';
-import { fetchCrm, pushCrm } from './workspaceSync';
+import { SyncEngine } from './sync/client';
+import { CRM_SCHEMA, fromUnits, sortKeysFor, toUnits } from './sync/schemas';
+import { mergeUnits, same, type Units } from './sync/units';
 
 const KEY = 'hv_crm_demo_v2';
 const REPS_KEY = 'hv_crm_reps_v1';
@@ -175,6 +177,7 @@ export function CrmProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     try {
       const raw = localStorage.getItem(KEY);
+      hadCacheRef.current = !!raw;
       if (raw) {
         const parsed = JSON.parse(raw) as SalesCompany[];
         if (Array.isArray(parsed)) setCompanies(parsed.map(hydrateCompany));
@@ -197,42 +200,59 @@ export function CrmProvider({ children }: { children: ReactNode }) {
     setHydrated(true);
   }, []);
 
-  // Adopt the shared CRM book from the server once, after the local load. The
-  // signed-in rep (currentRep) stays per-device and is never synced.
-  const crmPushTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // The shared Nova book lives in the database. This device keeps a cache
+  // (above), pushes only what it changed and picks up every other rep's changes
+  // within seconds. The signed-in rep (currentRep) stays per-device.
+  const docRef = useRef({ companies, reps, commission, commissionApprovals });
+  docRef.current = { companies, reps, commission, commissionApprovals };
+  const engineRef = useRef<SyncEngine | null>(null);
+  const hadCacheRef = useRef(false);
   useEffect(() => {
     if (!hydrated) return;
-    let live = true;
-    (async () => {
-      const remote = await fetchCrm<SalesCompany, Rep>();
-      if (!live || !remote) return;
-      // MERGE, don't clobber: adopt the shared server book but KEEP any company
-      // created locally that the server hasn't received yet (its debounced push
-      // may still be in flight). A wholesale replace here was dropping a
-      // just-created company, so navigating to it showed "company not found".
-      if (Array.isArray(remote.companies) && remote.companies.length) {
-        const remoteList = remote.companies.map(hydrateCompany);
-        const remoteIds = new Set(remoteList.map((c) => c.id));
-        setCompanies((local) => [
-          ...local.filter((c) => !remoteIds.has(c.id)),
-          ...remoteList,
-        ]);
-      }
-      if (Array.isArray(remote.reps) && remote.reps.length) {
-        const remoteReps = remote.reps;
-        const remoteNames = new Set(remoteReps.map((r) => r.name));
-        setReps((local) => [...local.filter((r) => !remoteNames.has(r.name)), ...remoteReps]);
-      }
-      if (remote.commission && (remote.commission as CommissionState).starRules)
-        setCommissionState(remote.commission as CommissionState);
-      if (Array.isArray(remote.commissionApprovals))
-        setCommissionApprovals(remote.commissionApprovals as CommissionApproval[]);
-    })();
-    return () => {
-      live = false;
+    const owns = (k: string) => !k.startsWith('c:novaBookings:');
+    const asDoc = () => docRef.current as unknown as Record<string, unknown>;
+    const units = (d: Record<string, unknown>): Units => {
+      const u = toUnits(CRM_SCHEMA, d);
+      for (const k of Object.keys(u)) if (!owns(k)) delete u[k];
+      return u;
     };
-    // Run once after hydration.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    const eng = new SyncEngine(
+      {
+        doc: 'crm',
+        id: 'crm',
+        owns,
+        getLocal: () => units(asDoc()),
+        sortKeys: (newKeys, ord) => sortKeysFor(CRM_SCHEMA, asDoc(), ord, newKeys),
+        applyRemote: (base, remote, ord) => {
+          const local = units(asDoc());
+          const merged = mergeUnits(base, local, remote);
+          if (same(merged, local)) return false;
+          const next = fromUnits(CRM_SCHEMA, merged, asDoc(), ord) as unknown as {
+            companies: SalesCompany[];
+            reps: Rep[];
+            commission?: CommissionState;
+            commissionApprovals?: CommissionApproval[];
+          };
+          setCompanies(next.companies.map(hydrateCompany));
+          setReps(next.reps);
+          setCommissionState(next.commission?.starRules ? next.commission : DEFAULT_COMMISSION);
+          setCommissionApprovals(next.commissionApprovals ?? []);
+          return true;
+        },
+        firstSync: hadCacheRef.current ? 'legacy' : 'adopt',
+      },
+      'book',
+    );
+    engineRef.current = eng;
+    eng.start();
+    const flush = () => eng.flush(true);
+    window.addEventListener('pagehide', flush);
+    return () => {
+      window.removeEventListener('pagehide', flush);
+      eng.flush(true);
+      eng.stop();
+      engineRef.current = null;
+    };
   }, [hydrated]);
 
   useEffect(() => {
@@ -245,16 +265,7 @@ export function CrmProvider({ children }: { children: ReactNode }) {
     } catch {
       /* ignore */
     }
-    // Debounced write-through of the shared CRM book (not currentRep).
-    if (crmPushTimer.current) clearTimeout(crmPushTimer.current);
-    crmPushTimer.current = setTimeout(() => {
-      void pushCrm<SalesCompany, Rep>({
-        companies,
-        reps,
-        commission,
-        commissionApprovals,
-      });
-    }, 1200);
+    engineRef.current?.localChanged();
   }, [companies, reps, commission, currentRep, commissionApprovals, hydrated]);
 
   const setCurrentRep = useCallback((name: string) => setCurrentRepState(name), []);
@@ -273,8 +284,6 @@ export function CrmProvider({ children }: { children: ReactNode }) {
   );
   const removeRep = useCallback((name: string) => {
     setReps((rs) => rs.filter((r) => r.name !== name));
-    // The shared book is upsert-only, so removals are sent explicitly.
-    void fetch(`/api/crm?rep=${encodeURIComponent(name)}`, { method: 'DELETE' }).catch(() => {});
   }, []);
 
   const companyById = useCallback(

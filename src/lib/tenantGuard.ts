@@ -33,6 +33,12 @@ const DEMO_IDS = {
   expensePreApprovals: ids(SEED.expensePreApprovals),
   notifications: ids(SEED.notifications),
 };
+/** True for a seeded demo record id (e.g. collection 'bookings', id 'b1'). */
+export function isDemoRecord(collection: string, id: string): boolean {
+  const set = (DEMO_IDS as Record<string, Set<string>>)[collection];
+  return !!set && set.has(id);
+}
+
 const DEMO_HISTORY = JSON.stringify(SEED.history ?? []);
 const DEMO_AUTO_LOG = ids(SEED.autoPolicy?.log);
 

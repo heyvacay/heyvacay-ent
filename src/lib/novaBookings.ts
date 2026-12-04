@@ -10,7 +10,9 @@
  * cancellations and special-request toggles persist to localStorage.
  */
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { SyncEngine } from './sync/client';
+import { mergeUnits, same, type Units } from './sync/units';
 import type { Booking, BookingStatus as EntBookingStatus } from './types';
 import { DEFAULT_TIME_ZONE, dayKey, daysBetweenKeys, todayKey } from './dates';
 
@@ -347,10 +349,15 @@ type Overrides = Record<
 export function useNovaBookings() {
   const [overrides, setOverrides] = useState<Overrides>({});
   const [loaded, setLoaded] = useState(false);
+  const overridesRef = useRef(overrides);
+  overridesRef.current = overrides;
+  const engineRef = useRef<SyncEngine | null>(null);
+  const hadCacheRef = useRef(false);
 
   useEffect(() => {
     try {
       const raw = localStorage.getItem(KEY);
+      hadCacheRef.current = !!raw;
       if (raw) setOverrides(JSON.parse(raw));
     } catch {
       /* ignore */
@@ -358,14 +365,62 @@ export function useNovaBookings() {
     setLoaded(true);
   }, []);
 
-  const persist = useCallback((next: Overrides) => {
-    setOverrides(next);
+  // Rep actions live in the shared Nova book (database), so every rep on every
+  // device sees the same cancellations / refunds / completed requests.
+  useEffect(() => {
+    if (!loaded) return;
+    const owns = (k: string) => k.startsWith('c:novaBookings:');
+    const units = (o: Overrides): Units => {
+      const out: Units = {};
+      for (const [id, v] of Object.entries(o)) out[`c:novaBookings:${id}`] = { ...v, id };
+      return out;
+    };
+    const fromU = (u: Units): Overrides => {
+      const out: Overrides = {};
+      for (const [k, v] of Object.entries(u)) {
+        if (!owns(k)) continue;
+        const { id: _id, ...rest } = v as Record<string, unknown>;
+        out[k.slice('c:novaBookings:'.length)] = rest as Overrides[string];
+      }
+      return out;
+    };
+    const eng = new SyncEngine(
+      {
+        doc: 'crm',
+        id: 'crm',
+        owns,
+        getLocal: () => units(overridesRef.current),
+        applyRemote: (base, remote) => {
+          const local = units(overridesRef.current);
+          const merged = mergeUnits(base, local, remote);
+          if (same(merged, local)) return false;
+          setOverrides((cur) => fromU(mergeUnits(base, units(cur), remote)));
+          return true;
+        },
+        firstSync: hadCacheRef.current ? 'legacy' : 'adopt',
+      },
+      'novabookings',
+    );
+    engineRef.current = eng;
+    eng.start();
+    return () => {
+      eng.flush(true);
+      eng.stop();
+      engineRef.current = null;
+    };
+  }, [loaded]);
+
+  useEffect(() => {
+    if (!loaded) return;
     try {
-      localStorage.setItem(KEY, JSON.stringify(next));
+      localStorage.setItem(KEY, JSON.stringify(overrides));
     } catch {
       /* ignore */
     }
-  }, []);
+    engineRef.current?.localChanged();
+  }, [overrides, loaded]);
+
+  const persist = useCallback((next: Overrides) => setOverrides(next), []);
 
   const base = seedNovaBookings();
   const bookings: NovaBooking[] = base.map((b) =>

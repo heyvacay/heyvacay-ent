@@ -14,7 +14,7 @@
     "test:integrations": "tsc -p tests/tsconfig.json && node --test .test-build/tests/integrations.test.js",
     "test:budget": "tsc -p tests/tsconfig.json && node --test .test-build/tests/budgetPeriod.test.js",
     "test:money": "tsc -p tests/tsconfig.json && node --test .test-build/tests/money.test.js",
-    "test": "tsc -p tests/tsconfig.json && node --test .test-build/tests/reporting.test.js .test-build/tests/integrations.test.js .test-build/tests/budgetPeriod.test.js .test-build/tests/money.test.js .test-build/tests/domainJoin.test.js && npm run test:security"
+    "test": "tsc -p tests/tsconfig.json && node --test .test-build/tests/reporting.test.js .test-build/tests/integrations.test.js .test-build/tests/budgetPeriod.test.js .test-build/tests/money.test.js .test-build/tests/domainJoin.test.js .test-build/tests/sync.test.js && npm run test:security"
   },
   "dependencies": {
     "@aws-sdk/client-dynamodb": "^3.705.0",

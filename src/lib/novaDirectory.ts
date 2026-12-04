@@ -41,7 +41,7 @@ export interface NovaWorkspace {
   source: 'server' | 'local';
 }
 
-const WS_TTL_MS = 2 * 60 * 1000;
+const WS_TTL_MS = 20 * 1000;
 const wsCache = new Map<string, { at: number; p: Promise<NovaWorkspace | null> }>();
 
 function localWorkspace(companyId: string): AppState | null {

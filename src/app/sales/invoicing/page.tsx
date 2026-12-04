@@ -114,7 +114,8 @@ export default function CrmInvoicingPage() {
     return workspaceCompanies
       .filter((c) => !q || c.name.toLowerCase().includes(q) || c.domain.toLowerCase().includes(q))
       .map((c) => {
-        const st = readAccountState(c.id) ?? remote[c.id] ?? null;
+        // The database copy is the truth; this browser's cache is only a placeholder.
+        const st = remote[c.id] ?? readAccountState(c.id) ?? null;
         const kyc = st?.billing?.netKyc ?? null;
         // Invoices already being issued means Net 30 is set up — KYC is on file
         // even if this workspace has no KYC record (e.g. set up before the flow).
@@ -128,16 +129,28 @@ export default function CrmInvoicingPage() {
   const selected = rows.find((r) => r.company.id === selectedId) ?? rows[0] ?? null;
   const selId = selected?.company.id;
 
+  // Every listed company's KYC / billing comes from the database, refreshed on
+  // focus and every 15 s so a change on the customer's side shows up here.
+  const idsKey = ids.join(',');
   useEffect(() => {
-    if (!selId) return;
     let live = true;
-    void fetchWorkspace(selId).then((w) => {
-      if (live && w?.state) setRemote((m) => ({ ...m, [selId]: w.state }));
-    });
+    const load = () => {
+      for (const id of ids) {
+        void fetchWorkspace(id).then((w) => {
+          if (live && w?.state) setRemote((m) => ({ ...m, [id]: w.state }));
+        });
+      }
+    };
+    load();
+    const t = setInterval(load, 15000);
+    window.addEventListener('focus', load);
     return () => {
       live = false;
+      clearInterval(t);
+      window.removeEventListener('focus', load);
     };
-  }, [selId, refresh]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [idsKey, refresh]);
 
   // Bill-to block for the selected company, enriched from approved KYC fields.
   const selBillTo: InvoiceBillTo | null = useMemo(() => {
@@ -164,15 +177,19 @@ export default function CrmInvoicingPage() {
     return t;
   }, [rows]);
 
-  const sendKyc = () => {
+  const sendKyc = async () => {
     if (!selected) return;
-    crmSendKyc(selected.company.id, { name: selected.company.name, domain: selected.company.domain }, currentRep);
-    setSelectedId(selected.company.id);
+    const id = selected.company.id;
+    setSelectedId(id);
+    const next = await crmSendKyc(id, { name: selected.company.name, domain: selected.company.domain }, currentRep);
+    if (next) setRemote((m) => ({ ...m, [id]: next }));
     bump();
   };
-  const setStatus = (status: KycStatus, comment?: string) => {
+  const setStatus = async (status: KycStatus, comment?: string) => {
     if (!selected) return;
-    crmSetKycStatus(selected.company.id, status, currentRep, comment);
+    const id = selected.company.id;
+    const next = await crmSetKycStatus(id, status, currentRep, comment);
+    if (next) setRemote((m) => ({ ...m, [id]: next }));
     setReviewNote('');
     bump();
   };

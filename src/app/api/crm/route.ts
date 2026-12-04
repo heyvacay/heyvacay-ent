@@ -94,27 +94,15 @@ export async function POST(req: Request) {
     return NextResponse.json({ ok: true });
   }
   try {
-    // UPSERT only: each device sends the companies/reps it has, and the server
-    // adds or updates them — it never deletes ones a device doesn't know about.
-    // (A whole-list replace let a browser that hadn't seen a new company — e.g.
-    // a self-signup from another computer — wipe it from the shared book.)
+    // INSERT only. Reps and devices sync the book through /api/sync (per-record
+    // changes); this endpoint only adds companies the book doesn't have yet
+    // (e.g. a self-signup), so an outdated browser still pushing its whole copy
+    // can't overwrite newer data.
     const companies = Array.isArray(body.companies) ? body.companies.filter((c) => c && typeof c.id === 'string' && c.id) : [];
-    const reps = Array.isArray(body.reps) ? body.reps.filter((r) => r && typeof r.name === 'string' && r.name) : [];
-    await Promise.all([
-      ...companies.map((c) => putCollectionItem(CRM_PK, 'salescompany', c.id, c)),
-      ...reps.map((r) => putCollectionItem(CRM_PK, 'rep', r.name, r)),
-    ]);
-    // Settings only when this request actually carries them (a signup push
-    // must not reset commission settings).
-    if ('commission' in body || 'commissionApprovals' in body) {
-      const prev = (await loadRecord<CrmSettings>(CRM_PK, 'settings')) ?? {};
-      await saveRecord(CRM_PK, 'settings', {
-        commission: 'commission' in body ? body.commission ?? null : prev.commission ?? null,
-        commissionApprovals:
-          'commissionApprovals' in body ? body.commissionApprovals ?? [] : prev.commissionApprovals ?? [],
-      });
-    }
-    return NextResponse.json({ ok: true });
+    const existing = new Set((await loadCollection<SalesCompany>(CRM_PK, 'salescompany').catch(() => [])).map((c) => c.id));
+    const added = companies.filter((c) => !existing.has(c.id));
+    await Promise.all(added.map((c) => putCollectionItem(CRM_PK, 'salescompany', c.id, c)));
+    return NextResponse.json({ ok: true, added: added.length });
   } catch (err) {
     return NextResponse.json({ error: (err as Error)?.message || 'Save failed.' }, { status: 500 });
   }

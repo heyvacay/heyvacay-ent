@@ -28,23 +28,11 @@ export async function GET(req: Request) {
   }
 }
 
-export async function POST(req: Request) {
-  let body: { companyId?: string; events?: TravelEvent[] };
-  try {
-    body = await req.json();
-  } catch {
-    return NextResponse.json({ error: 'Invalid request body.' }, { status: 400 });
-  }
-  const companyId = String(body.companyId || '');
-  if (!companyId || !Array.isArray(body.events)) {
-    return NextResponse.json({ error: 'companyId and events are required.' }, { status: 400 });
-  }
-  const denied = await authorizeCompany(companyId);
-  if (denied) return denied;
-  try {
-    await saveCollection(companyId, 'event', body.events);
-    return NextResponse.json({ ok: true });
-  } catch (err) {
-    return NextResponse.json({ error: (err as Error)?.message || 'Save failed.' }, { status: 500 });
-  }
+/** Whole-list saves are retired (events sync per record through /api/sync);
+ *  an outdated tab is told to reload instead of overwriting newer changes. */
+export async function POST() {
+  return NextResponse.json(
+    { error: 'This page is out of date — reload to keep saving.', reload: true },
+    { status: 409 },
+  );
 }
