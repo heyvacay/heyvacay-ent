@@ -5,8 +5,9 @@
  * Key: env INTEGRATION_TOKEN_KEY — 32 random bytes as base64 or hex, e.g.
  *   openssl rand -base64 32
  * If it's missing we log a loud warning and fall back to a key derived (HKDF-
- * SHA256) from an existing per-environment server secret (AUTH_SESSION_SECRET,
- * which itself falls back to ENT_BACKEND_SERVICE_TOKEN — see config.server.ts),
+ * SHA256) from the configured server secret (AUTH_SESSION_SECRET, else
+ * ENT_BACKEND_SERVICE_TOKEN — config.server.ts CONFIGURED_SERVER_SECRET; in
+ * production with neither, a random per-process key, never a repo value),
  * so tokens are never written in plain text even before the dedicated key is
  * wired. Each ciphertext records which key sealed it ("k" = env | derived), so
  * setting INTEGRATION_TOKEN_KEY later still reads (and re-seals) old records.
@@ -58,13 +59,37 @@ export interface KeyRing {
 let warned = false;
 
 /** Build the key ring from the environment (memoized by the caller). */
-export function keyRingFromEnv(env: Record<string, string | undefined> = process.env): KeyRing {
+/**
+ * Build the key ring. `env.SERVER_SECRET` is the raw configured server secret
+ * (config.server.ts CONFIGURED_SERVER_SECRET) — never a repo-visible default.
+ * Fallback order for the derived key: SERVER_SECRET → (non-production only) a
+ * fixed dev value → (production, nothing configured) a loudly-logged random
+ * per-process key, so tokens are never sealed with a key anyone can read in
+ * the repo (they then don't survive a restart and need a reconnect).
+ */
+export function keyRingFromEnv(env: {
+  INTEGRATION_TOKEN_KEY?: string;
+  SERVER_SECRET?: string;
+  NODE_ENV?: string;
+}): KeyRing {
   const envKey = parseKey(env.INTEGRATION_TOKEN_KEY);
-  const fallbackSecret =
-    env.AUTH_SESSION_SECRET || env.ENT_BACKEND_SERVICE_TOKEN || env.QUICKBOOKS_STATE_SECRET || 'hv-ent-integration-token-fallback';
-  const derived = deriveKey(fallbackSecret);
   if (env.INTEGRATION_TOKEN_KEY && !envKey) {
     console.error('[integrations] INTEGRATION_TOKEN_KEY is set but is not 32 bytes of base64/hex — ignoring it.');
+  }
+  let derived: Buffer;
+  if (env.SERVER_SECRET) {
+    derived = deriveKey(env.SERVER_SECRET);
+  } else if (env.NODE_ENV !== 'production') {
+    derived = deriveKey('hv-ent-integration-token-dev-only');
+  } else {
+    derived = randomBytes(32);
+    if (!envKey) {
+      console.error(
+        '\n[integrations] 🚨 No INTEGRATION_TOKEN_KEY and no AUTH_SESSION_SECRET / ENT_BACKEND_SERVICE_TOKEN in ' +
+          'PRODUCTION — integration tokens are sealed with a random per-process key and will need reconnecting ' +
+          'after a restart. Set INTEGRATION_TOKEN_KEY.\n'
+      );
+    }
   }
   if (!envKey && !warned) {
     warned = true;

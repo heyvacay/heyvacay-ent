@@ -313,7 +313,8 @@ To add a secret you add a **JSON key** to that one secret and uncomment its
 | `WORKSPACE_DDB_TABLE` / `IDENTITIES_DDB_TABLE` / `INTEGRATIONS_DDB_TABLE` | The three tables (§4.2). |
 | `AWS_REGION` | `us-west-2`. |
 | `AUTH_SESSION_SECRET` | Session HMAC key (falls back to service token). |
-| `INTEGRATION_TOKEN_KEY` | 32-byte base64/hex AES-256-GCM key for integration credentials at rest (`openssl rand -base64 32`). Unset → loud warning + key derived from `AUTH_SESSION_SECRET`. |
+| `INTEGRATION_TOKEN_KEY` | 32-byte base64/hex AES-256-GCM key for integration credentials at rest (`openssl rand -base64 32`). Unset → loud warning + key derived from `AUTH_SESSION_SECRET` / `ENT_BACKEND_SERVICE_TOKEN` (production with neither: random per-process key, tokens need reconnecting after a restart). |
+| `QUICKBOOKS_STATE_SECRET` / `OAUTH_STATE_SECRET` | Optional HMAC key for OAuth `state`. Unset → derived from `AUTH_SESSION_SECRET` / `ENT_BACKEND_SERVICE_TOKEN`; production with neither → loud error + random per-process key (no repo-visible fallback). |
 | `API_BASE_URL` / `ENT_BACKEND_SERVICE_TOKEN` | Live booking channel (§7). |
 | `STRIPE_SECRET_KEY` / `NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY` | Payments + company card. **Live.** |
 | `VERYFI_CLIENT_ID` / `VERYFI_USERNAME` / `VERYFI_API_KEY` | Receipt OCR. **Live.** |

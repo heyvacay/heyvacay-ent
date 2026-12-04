@@ -24,7 +24,7 @@ import 'server-only';
  * and re-saved encrypted on first read.
  */
 
-import { INTEGRATIONS_TABLE, AWS_REGION, AUTH_SESSION_SECRET, INTEGRATION_TOKEN_KEY } from '@/lib/config.server';
+import { INTEGRATIONS_TABLE, AWS_REGION, CONFIGURED_SERVER_SECRET, INTEGRATION_TOKEN_KEY } from '@/lib/config.server';
 import { isSealed, keyRingFromEnv, open, seal, type KeyRing, type SealedBlob } from './tokenCrypto';
 
 export type IntegrationProvider =
@@ -150,7 +150,7 @@ async function getDocClient(): Promise<DocClient | null> {
 /* ------------------------------------------------------------------ */
 
 let ring: KeyRing | null = null;
-const keyRing = () => (ring ??= keyRingFromEnv({ INTEGRATION_TOKEN_KEY, AUTH_SESSION_SECRET }));
+const keyRing = () => (ring ??= keyRingFromEnv({ INTEGRATION_TOKEN_KEY, SERVER_SECRET: CONFIGURED_SERVER_SECRET, NODE_ENV: process.env.NODE_ENV }));
 
 interface SecretFields {
   accessToken: string;

@@ -3,7 +3,7 @@ import 'server-only';
 /**
  * HMAC-signed OAuth `state` shared by the OAuth integrations (QuickBooks, Xero,
  * …) so a callback can trust the company id it carries without a server-side
- * session. Signed with OAUTH_STATE_SECRET; 1-hour TTL.
+ * session. Signed with oauthStateSecret() (below); 1-hour TTL.
  *
  * Binding: the state always carries the HeyVacay companyId + provider. When a
  * `nonce` is passed to signState (Xero does this), the state also carries a
@@ -15,7 +15,37 @@ import 'server-only';
  */
 
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'crypto';
-import { OAUTH_STATE_SECRET } from '@/lib/config.server';
+import { CONFIGURED_SERVER_SECRET, OAUTH_STATE_SECRET } from '@/lib/config.server';
+
+/**
+ * The HMAC key for OAuth state, resolved once per process:
+ *  1. QUICKBOOKS_STATE_SECRET / OAUTH_STATE_SECRET when set;
+ *  2. else derived (HMAC, domain-separated) from AUTH_SESSION_SECRET /
+ *     ENT_BACKEND_SERVICE_TOKEN;
+ *  3. else, outside production, a fixed dev value;
+ *  4. else (production, nothing configured) a loudly-logged random
+ *     per-process key — never the repo-visible fallback. OAuth flows then only
+ *     complete when the callback lands on the same container, within its life.
+ */
+let stateKey: string | null = null;
+export function oauthStateSecret(): string {
+  if (stateKey) return stateKey;
+  if (OAUTH_STATE_SECRET) {
+    stateKey = OAUTH_STATE_SECRET;
+  } else if (CONFIGURED_SERVER_SECRET) {
+    stateKey = createHmac('sha256', CONFIGURED_SERVER_SECRET).update('hv-ent-oauth-state v1').digest('base64url');
+  } else if (process.env.NODE_ENV !== 'production') {
+    stateKey = 'hv-ent-oauth-state-dev-only';
+  } else {
+    console.error(
+      '\n[integrations] 🚨 No OAuth state secret configured (QUICKBOOKS_STATE_SECRET / OAUTH_STATE_SECRET / ' +
+        'AUTH_SESSION_SECRET / ENT_BACKEND_SERVICE_TOKEN all unset) in PRODUCTION. Using a random per-process ' +
+        'key: OAuth connects will fail if the callback reaches another container or after a restart. Set one of them.\n'
+    );
+    stateKey = randomBytes(32).toString('base64url');
+  }
+  return stateKey;
+}
 
 /** Cookie holding the per-flow nonce (one per provider so flows don't clobber). */
 export const oauthNonceCookie = (provider: string) => `hv_oauth_${provider.replace(/[^a-z0-9]/gi, '')}`;
@@ -36,7 +66,7 @@ export function signState(companyId: string, provider: string, nonce?: string): 
       ...(nonce ? { b: nonceHash(nonce) } : {}),
     })
   ).toString('base64url');
-  const sig = createHmac('sha256', OAUTH_STATE_SECRET).update(payload).digest('base64url');
+  const sig = createHmac('sha256', oauthStateSecret()).update(payload).digest('base64url');
   return `${payload}.${sig}`;
 }
 
@@ -48,7 +78,7 @@ export function verifyState(state: string, provider: string, nonce?: string | nu
   try {
     const [payload, sig] = String(state).split('.');
     if (!payload || !sig) return null;
-    const expected = createHmac('sha256', OAUTH_STATE_SECRET).update(payload).digest('base64url');
+    const expected = createHmac('sha256', oauthStateSecret()).update(payload).digest('base64url');
     const a = Buffer.from(sig);
     const b = Buffer.from(expected);
     if (a.length !== b.length || !timingSafeEqual(a, b)) return null;

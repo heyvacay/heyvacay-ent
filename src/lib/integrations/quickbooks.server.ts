@@ -15,7 +15,8 @@ import 'server-only';
  */
 
 import { createHmac, timingSafeEqual } from 'crypto';
-import { QUICKBOOKS, OAUTH_STATE_SECRET } from '@/lib/config.server';
+import { QUICKBOOKS } from '@/lib/config.server';
+import { oauthStateSecret } from './oauthState.server';
 import {
   getConnection,
   putConnection,
@@ -40,7 +41,7 @@ export function signState(companyId: string): string {
   const payload = b64url(
     JSON.stringify({ c: companyId, t: Date.now(), n: Math.random().toString(36).slice(2) })
   );
-  const sig = createHmac('sha256', OAUTH_STATE_SECRET).update(payload).digest('base64url');
+  const sig = createHmac('sha256', oauthStateSecret()).update(payload).digest('base64url');
   return `${payload}.${sig}`;
 }
 
@@ -49,7 +50,7 @@ export function verifyState(state: string): string | null {
   try {
     const [payload, sig] = String(state).split('.');
     if (!payload || !sig) return null;
-    const expected = createHmac('sha256', OAUTH_STATE_SECRET)
+    const expected = createHmac('sha256', oauthStateSecret())
       .update(payload)
       .digest('base64url');
     const a = Buffer.from(sig);

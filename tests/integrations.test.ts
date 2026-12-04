@@ -407,12 +407,12 @@ test('token crypto: env key round-trip, derived fallback still readable after ad
   assert.equal(parseKey('ab'.repeat(32))?.length, 32);
   assert.equal(parseKey('too-short'), null);
 
-  const derivedRing = keyRingFromEnv({ AUTH_SESSION_SECRET: 's3cret' });
+  const derivedRing = keyRingFromEnv({ SERVER_SECRET: 's3cret' });
   assert.equal(derivedRing.current.id, 'derived');
   const old = seal('{"accessToken":"a"}', derivedRing);
   assert.notEqual(old.ct, Buffer.from('{"accessToken":"a"}').toString('base64'));
 
-  const envRing = keyRingFromEnv({ AUTH_SESSION_SECRET: 's3cret', INTEGRATION_TOKEN_KEY: key });
+  const envRing = keyRingFromEnv({ SERVER_SECRET: 's3cret', INTEGRATION_TOKEN_KEY: key });
   assert.equal(envRing.current.id, 'env');
   assert.equal(open(old, envRing), '{"accessToken":"a"}'); // old record still opens
   const fresh = seal('hello', envRing);
@@ -420,6 +420,12 @@ test('token crypto: env key round-trip, derived fallback still readable after ad
   assert.equal(open(fresh, envRing), 'hello');
   assert.throws(() => open({ ...fresh, ct: Buffer.from('nope').toString('base64') }, envRing));
   assert.deepEqual(deriveKey('a'), deriveKey('a'));
+
+  // Production with no configured secret never uses a fixed (repo-visible) key.
+  const p1 = keyRingFromEnv({ NODE_ENV: 'production' });
+  const p2 = keyRingFromEnv({ NODE_ENV: 'production' });
+  assert.notDeepEqual(p1.current.key, p2.current.key);
+  assert.deepEqual(keyRingFromEnv({}).current.key, keyRingFromEnv({}).current.key); // dev: stable
 });
 
 test('chat events are sanitized and formatted', () => {
