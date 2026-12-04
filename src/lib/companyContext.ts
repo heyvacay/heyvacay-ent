@@ -1,3 +1,5 @@
+import { DEMO_COMPANY_ID } from './tenantGuard';
+
 /**
  * The company the browser is currently acting for (the active-account pointer
  * the store reads), sent to the server as `x-hv-company-id` on routes whose
@@ -8,9 +10,11 @@
  */
 export function activeCompanyId(): string {
   try {
+    if (typeof window === 'undefined') return '';
     const raw = localStorage.getItem('hv_ent_active_account');
     const id = raw ? (JSON.parse(raw) as { id?: unknown })?.id : '';
-    return typeof id === 'string' ? id : '';
+    // No active-account pointer = the store is on the demo workspace.
+    return typeof id === 'string' && id ? id : DEMO_COMPANY_ID;
   } catch {
     return '';
   }
