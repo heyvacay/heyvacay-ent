@@ -29,6 +29,17 @@ export interface AccessControl {
   fullAccessDepartments: string[];
 }
 
+/** A department's head, as stored on the company setup. */
+export interface DepartmentHeadRef {
+  name: string;
+  email: string;
+  /** The matching HeyVacay user, when there is one. */
+  userId?: string;
+  title?: string;
+  /** Where it came from: the HR system said so, we derived it, or an admin set it. */
+  source?: 'provider' | 'derived' | 'manual';
+}
+
 /** How employees get into the account — chosen in the guided setup. */
 export type SignInMethod = 'sso' | 'domain_join' | 'manual' | 'integration';
 
@@ -54,6 +65,10 @@ export interface CompanySetup {
   rosterIntegration?: string;
   /** Departments defined during setup (so department heads can be assigned). */
   departments?: string[];
+  /** Head of each department (keyed by department name, as in `departments`).
+   *  Imported from HR/identity integrations (provider-stated or derived from
+   *  reporting lines) or set by hand; `userId` once the head is a HeyVacay user. */
+  departmentHeads?: Record<string, DepartmentHeadRef>;
   /** HR / identity integrations departments are synced from (workday, bamboohr…). */
   departmentSyncSources?: string[];
   /** Whether pre-trip approval is required by default (captured in setup). */

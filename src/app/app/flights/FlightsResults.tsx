@@ -16,6 +16,9 @@ import {
   cn,
 } from '@/components/app/ui';
 import { money, num, dateRange, shortDate } from '@/lib/format';
+import { sendEmail } from '@/lib/email';
+import { notifyChat } from '@/lib/notify';
+import { resolveApprovers } from '@/lib/approvers';
 import { TravelerPicker } from '@/components/app/TravelerPicker';
 import { CheckoutFields, useCheckoutFields, missingRequired } from '@/components/app/CheckoutFields';
 import type { CheckoutField } from '@/lib/types';
@@ -352,6 +355,48 @@ export default function FlightsResults() {
       stripePaymentIntentId,
       liveContext,
     });
+    // Tell the traveler's actual approver (email + Slack/Teams), or announce
+    // the confirmed booking in chat.
+    {
+      const trav = state.users.find((u) => u.id === travelerId);
+      const travelerName = guestName?.trim() || trav?.name || 'A traveler';
+      const dates = returnDate ? dateRange(departDate, returnDate) : shortDate(departDate);
+      if (needsApproval) {
+        const { approvers } = resolveApprovers(state.users, travelerId, state.company.setup?.departmentHeads);
+        const r = rewardsFor(finalOpt);
+        for (const a of approvers) {
+          if (!a.email) continue;
+          sendEmail('approvalPending', a.email, {
+            travelerName,
+            title: finalOpt.title,
+            dates,
+            total: finalOpt.price,
+            savings: r.savings,
+            points: r.points,
+            inPolicy: sig(finalOpt).flags.length === 0,
+            manager: a.name,
+          });
+        }
+        notifyChat(state.company.id, {
+          kind: 'approval_requested',
+          traveler: travelerName,
+          title: finalOpt.title,
+          dates,
+          amount: finalOpt.price,
+          approvers: approvers.map((a) => ({ name: a.name, email: a.email })),
+          href: '/app/approvals',
+        });
+      } else {
+        notifyChat(state.company.id, {
+          kind: 'booking_confirmed',
+          traveler: travelerName,
+          title: finalOpt.title,
+          dates,
+          amount: finalOpt.price,
+          href: '/app/bookings',
+        });
+      }
+    }
     setConfirmed({ opt: finalOpt, pending: needsApproval });
     setSelected(null);
   };

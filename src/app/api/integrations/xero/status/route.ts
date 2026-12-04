@@ -19,6 +19,8 @@ export async function GET(req: Request) {
     env: XERO.env,
     connected: conn?.status === 'connected',
     status: conn?.status || 'disconnected',
+    // Multi-organisation consent: the admin must choose one (POST …/xero/tenant).
+    tenants: conn?.status === 'pending_tenant' ? conn.tenantChoices || [] : undefined,
     companyName: conn?.companyName || null,
     orgId: conn?.tenantId || null,
     connectedAt: conn?.connectedAt || null,

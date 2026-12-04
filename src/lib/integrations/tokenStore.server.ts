@@ -15,9 +15,17 @@ import 'server-only';
  * When DynamoDB is unconfigured or unreachable (local dev, build, missing IAM),
  * we fall back to an in-process Map so nothing crashes — tokens simply don't
  * survive a restart in that mode, which is fine for local work.
+ *
+ * Encryption at rest: the secret fields (accessToken, refreshToken and the
+ * `config` bag, which holds pasted API keys / passwords / webhook URLs) are
+ * sealed with AES-256-GCM into a single `secrets` attribute before they reach
+ * DynamoDB — see tokenCrypto.ts for the key (env INTEGRATION_TOKEN_KEY, with a
+ * loudly-logged derived fallback). Legacy plaintext rows are read transparently
+ * and re-saved encrypted on first read.
  */
 
-import { INTEGRATIONS_TABLE, AWS_REGION } from '@/lib/config.server';
+import { INTEGRATIONS_TABLE, AWS_REGION, AUTH_SESSION_SECRET, INTEGRATION_TOKEN_KEY } from '@/lib/config.server';
+import { isSealed, keyRingFromEnv, open, seal, type KeyRing, type SealedBlob } from './tokenCrypto';
 
 export type IntegrationProvider =
   | 'quickbooks'
@@ -52,6 +60,9 @@ export interface IntegrationConnection {
   realmId?: string;
   /** Xero tenant (organisation) id the tokens are scoped to. */
   tenantId?: string;
+  /** Xero: organisations granted by the last consent when more than one was —
+   *  the admin must pick one explicitly (status 'pending_tenant' until then). */
+  tenantChoices?: { tenantId: string; tenantName?: string }[];
   /** Human-friendly company / organisation name, fetched once for display. */
   companyName?: string;
   /** Category -> accounting Account id (the GL/code each category posts to). */
@@ -64,7 +75,9 @@ export interface IntegrationConnection {
    *  stored API key). Kept flexible so API-key/webhook providers reuse the
    *  same store without new columns. */
   config?: Record<string, string>;
-  status: 'connected' | 'revoked' | 'error';
+  /** 'pending_tenant': authorized, but the admin still has to choose which
+   *  organisation's books to use (Xero multi-org consent). */
+  status: 'connected' | 'revoked' | 'error' | 'pending_tenant';
   connectedAt: string;
   updatedAt: string;
 }
@@ -133,6 +146,47 @@ async function getDocClient(): Promise<DocClient | null> {
 }
 
 /* ------------------------------------------------------------------ */
+/* Sealing (AES-256-GCM, see tokenCrypto.ts)                           */
+/* ------------------------------------------------------------------ */
+
+let ring: KeyRing | null = null;
+const keyRing = () => (ring ??= keyRingFromEnv({ INTEGRATION_TOKEN_KEY, AUTH_SESSION_SECRET }));
+
+interface SecretFields {
+  accessToken: string;
+  refreshToken: string;
+  config?: Record<string, string>;
+}
+
+/** Row written to DynamoDB: non-secret fields flat, secrets sealed. */
+function toRow(key: string, conn: IntegrationConnection): Record<string, unknown> {
+  const { accessToken, refreshToken, config, ...rest } = conn;
+  const secrets: SecretFields = { accessToken: accessToken || '', refreshToken: refreshToken || '', config };
+  return { pk: key, ...rest, accessToken: '', refreshToken: '', secrets: seal(JSON.stringify(secrets), keyRing()) };
+}
+
+/** Decode a stored row; `legacy` = it was plaintext (or sealed with an older key) and should be re-saved. */
+function fromRow(item: Record<string, unknown>): { conn: IntegrationConnection; legacy: boolean } {
+  const { pk: _pk, secrets, ...rest } = item;
+  void _pk;
+  const base = rest as unknown as IntegrationConnection;
+  if (!isSealed(secrets)) {
+    const hasSecret = !!(base.accessToken || base.refreshToken || (base.config && Object.keys(base.config).length));
+    return { conn: base, legacy: hasSecret };
+  }
+  try {
+    const s = JSON.parse(open(secrets as SealedBlob, keyRing())) as SecretFields;
+    return {
+      conn: { ...base, accessToken: s.accessToken || '', refreshToken: s.refreshToken || '', config: s.config },
+      legacy: (secrets as SealedBlob).k !== keyRing().current.id,
+    };
+  } catch (err) {
+    console.error('[integrations] could not decrypt stored credentials — reconnect required:', (err as Error)?.message);
+    return { conn: { ...base, accessToken: '', refreshToken: '', config: undefined, status: 'error' }, legacy: false };
+  }
+}
+
+/* ------------------------------------------------------------------ */
 /* Public API                                                         */
 /* ------------------------------------------------------------------ */
 
@@ -152,10 +206,15 @@ export async function getConnection(
     // No row in DDB, but this task may hold a just-written connection in memory
     // (DDB write lagged or the SDK fell back) — prefer that over "disconnected".
     if (!res.Item) return mem.get(key) ?? null;
-    // Stored flat; `pk` is the only synthetic field.
-    const { pk: _pk, ...rest } = res.Item as Record<string, unknown>;
-    void _pk;
-    return rest as unknown as IntegrationConnection;
+    // Stored flat; `pk` is the only synthetic field, `secrets` the sealed blob.
+    const { conn, legacy } = fromRow(res.Item as Record<string, unknown>);
+    if (legacy) {
+      // Plaintext row from before encryption — re-save it sealed (best-effort).
+      void putConnection(conn).catch(() => {});
+    } else {
+      mem.set(key, conn);
+    }
+    return conn;
   } catch (err) {
     console.error('[integrations] getConnection failed:', (err as Error)?.message);
     // Fall back to memory so a transient DDB error doesn't look "disconnected".
@@ -174,7 +233,7 @@ export async function putConnection(
   try {
     await doc.put({
       TableName: INTEGRATIONS_TABLE,
-      Item: { pk: key, ...record },
+      Item: toRow(key, record),
     });
   } catch (err) {
     console.error('[integrations] putConnection failed:', (err as Error)?.message);

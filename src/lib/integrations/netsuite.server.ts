@@ -174,9 +174,17 @@ export interface PostInput {
   txnDate: string; // YYYY-MM-DD
   merchant: string;
   description?: string;
+  /** Stable idempotency key (hv-<companyId>-<expenseId>) used as the journal
+   *  entry's NetSuite External ID. */
+  externalId?: string;
 }
 
-/** Post an expense as a NetSuite Journal Entry (debit expense, credit payment). */
+/**
+ * Post an expense as a NetSuite Journal Entry (debit expense, credit payment).
+ * With an externalId this is an UPSERT (PUT …/journalEntry/eid:<externalId>):
+ * posting the same expense twice updates the one entry instead of creating a
+ * second, so a retry or a second admin tab can never double-book it.
+ */
 export async function postJournalEntry(
   companyId: string,
   input: PostInput
@@ -185,7 +193,11 @@ export async function postJournalEntry(
   if (!conn || conn.status !== 'connected') throw new Error('NetSuite is not connected for this company.');
   const tba = credsOf(conn);
   const amount = Number(input.amount.toFixed(2));
-  const url = `https://${hostFor(tba.accountId)}/services/rest/record/v1/journalEntry`;
+  const ext = (input.externalId || '').replace(/[^A-Za-z0-9_.-]/g, '_').slice(0, 255);
+  const url = ext
+    ? `https://${hostFor(tba.accountId)}/services/rest/record/v1/journalEntry/eid:${encodeURIComponent(ext)}`
+    : `https://${hostFor(tba.accountId)}/services/rest/record/v1/journalEntry`;
+  const method = ext ? 'PUT' : 'POST';
   const body = {
     tranDate: input.txnDate,
     memo: `HeyVacay HV-${input.expenseId} — ${input.merchant}${input.description ? ` · ${input.description}` : ''}`.slice(0, 999),
@@ -197,9 +209,9 @@ export async function postJournalEntry(
     },
   };
   const res = await fetch(url, {
-    method: 'POST',
+    method,
     headers: {
-      Authorization: authHeader(tba, 'POST', url),
+      Authorization: authHeader(tba, method, url),
       'Content-Type': 'application/json',
       Accept: 'application/json',
     },

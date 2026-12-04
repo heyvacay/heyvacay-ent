@@ -387,6 +387,18 @@ export const SLACK = {
 export const INTEGRATIONS_TABLE =
   process.env.INTEGRATIONS_DDB_TABLE || 'stage-heyvacay-ent-integrations';
 
+/**
+ * AES-256-GCM key for integration credentials at rest (OAuth tokens, pasted
+ * API keys, webhook URLs) in INTEGRATIONS_TABLE — 32 random bytes as base64 or
+ * hex (`openssl rand -base64 32`). Secret: add it to the ENT Secrets Manager
+ * secret. When unset, tokenStore logs a loud warning and uses a key derived
+ * (HKDF) from AUTH_SESSION_SECRET — rotating that secret would then make the
+ * stored tokens unreadable (connections show as needing a reconnect). Rows
+ * sealed with the derived key are re-sealed with this key on first read once
+ * it's set. See integrations/tokenCrypto.ts.
+ */
+export const INTEGRATION_TOKEN_KEY = process.env.INTEGRATION_TOKEN_KEY || '';
+
 /** Per-company workspace table (users, policies, budgets, bookings, expenses,
  *  events and settings — one normalized item per entity). */
 export const WORKSPACE_TABLE =

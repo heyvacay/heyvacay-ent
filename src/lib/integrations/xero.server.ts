@@ -23,19 +23,21 @@ import {
   patchConnection,
   type IntegrationConnection,
 } from './tokenStore.server';
+import { compactKey } from './ledgerCore';
 
 const PROVIDER = 'xero' as const;
 const REFRESH_SKEW_MS = 5 * 60 * 1000;
 
 export { verifyState };
 
-export function buildAuthorizeUrl(companyId: string): string {
+/** Consent URL; `nonce` binds the state to the admin's browser (cookie set by the connect route). */
+export function buildAuthorizeUrl(companyId: string, nonce?: string): string {
   const params = new URLSearchParams({
     response_type: 'code',
     client_id: XERO.clientId,
     redirect_uri: XERO.redirectUri,
     scope: XERO.scope,
-    state: signState(companyId, PROVIDER),
+    state: signState(companyId, PROVIDER, nonce),
   });
   return `${XERO.authorizeUrl}?${params.toString()}`;
 }
@@ -81,6 +83,18 @@ async function fetchTenants(accessToken: string): Promise<XeroTenant[]> {
   return Array.isArray(data) ? data : [];
 }
 
+/** Organisation tenants only (Xero also grants PRACTICEMANAGER etc.). */
+function orgTenants(all: XeroTenant[]): XeroTenant[] {
+  return all.filter((t) => t.tenantId && (!t.tenantType || t.tenantType === 'ORGANISATION'));
+}
+
+/**
+ * Exchange the code, then decide which organisation's books to use:
+ *  - exactly one organisation granted → use it;
+ *  - several → DON'T guess (taking the first is how a company ended up posting
+ *    into another company's books). Store the choices with status
+ *    'pending_tenant'; the admin picks one explicitly (selectTenant).
+ */
 export async function exchangeCode(companyId: string, code: string): Promise<IntegrationConnection> {
   const tok = await requestToken({
     grant_type: 'authorization_code',
@@ -88,26 +102,64 @@ export async function exchangeCode(companyId: string, code: string): Promise<Int
     redirect_uri: XERO.redirectUri,
   });
   const now = Date.now();
-  const tenants = await fetchTenants(tok.access_token);
-  // Prefer an ORGANISATION tenant; fall back to the first.
-  const tenant = tenants.find((t) => t.tenantType === 'ORGANISATION') || tenants[0];
+  const tenants = orgTenants(await fetchTenants(tok.access_token));
   const existing = await getConnection(companyId, PROVIDER);
+  const only = tenants.length === 1 ? tenants[0] : undefined;
+  const sameOrg = !!only && only.tenantId === existing?.tenantId;
   const conn: IntegrationConnection = {
     companyId,
     provider: PROVIDER,
     accessToken: tok.access_token,
     refreshToken: tok.refresh_token,
     accessExpiresAt: now + tok.expires_in * 1000,
-    tenantId: tenant?.tenantId,
-    companyName: tenant?.tenantName,
-    accountMap: existing?.accountMap,
-    paymentAccountId: existing?.paymentAccountId,
-    status: tenant?.tenantId ? 'connected' : 'error',
+    tenantId: only?.tenantId,
+    companyName: only?.tenantName,
+    tenantChoices:
+      tenants.length > 1 ? tenants.map((t) => ({ tenantId: t.tenantId, tenantName: t.tenantName })) : undefined,
+    // A mapping belongs to one organisation's chart of accounts — keep it only
+    // when we're reconnecting the same organisation.
+    accountMap: sameOrg ? existing?.accountMap : undefined,
+    paymentAccountId: sameOrg ? existing?.paymentAccountId : undefined,
+    status: only ? 'connected' : tenants.length > 1 ? 'pending_tenant' : 'error',
     connectedAt: existing?.connectedAt || new Date().toISOString(),
     updatedAt: new Date().toISOString(),
   };
   await putConnection(conn);
   return conn;
+}
+
+/**
+ * The admin's explicit organisation choice after a multi-org consent. The id is
+ * re-checked against Xero's live /connections for these tokens (never trusted
+ * from the browser alone), then stored and used on every API call.
+ */
+export async function selectTenant(companyId: string, tenantId: string): Promise<IntegrationConnection> {
+  const conn = await getConnection(companyId, PROVIDER);
+  if (!conn || (conn.status !== 'pending_tenant' && conn.status !== 'connected')) {
+    throw new Error('Xero is not connected for this company.');
+  }
+  const fresh = await freshTokens(conn);
+  const granted = orgTenants(await fetchTenants(fresh.accessToken));
+  const pick = granted.find((t) => t.tenantId === tenantId);
+  if (!pick) throw new Error('That organisation is not part of this Xero connection — reconnect and grant it.');
+  const changed = conn.tenantId !== pick.tenantId;
+  const updated: IntegrationConnection = {
+    ...fresh,
+    tenantId: pick.tenantId,
+    companyName: pick.tenantName,
+    tenantChoices: undefined,
+    accountMap: changed ? undefined : fresh.accountMap,
+    paymentAccountId: changed ? undefined : fresh.paymentAccountId,
+    status: 'connected',
+  };
+  await putConnection(updated);
+  return updated;
+}
+
+/** Refresh the tokens if they're near expiry (independent of tenant choice). */
+async function freshTokens(conn: IntegrationConnection): Promise<IntegrationConnection> {
+  if (Date.now() < conn.accessExpiresAt - REFRESH_SKEW_MS) return conn;
+  return refreshTokens(conn);
 }
 
 async function refreshTokens(conn: IntegrationConnection): Promise<IntegrationConnection> {
@@ -117,7 +169,8 @@ async function refreshTokens(conn: IntegrationConnection): Promise<IntegrationCo
     accessToken: tok.access_token,
     refreshToken: tok.refresh_token || conn.refreshToken,
     accessExpiresAt: now + tok.expires_in * 1000,
-    status: 'connected',
+    // Still awaiting an organisation choice → stay pending.
+    status: conn.status === 'pending_tenant' ? 'pending_tenant' : 'connected',
   });
   return updated ?? conn;
 }
@@ -126,6 +179,9 @@ export async function getValidAccessToken(
   companyId: string
 ): Promise<{ accessToken: string; tenantId: string }> {
   const conn = await getConnection(companyId, PROVIDER);
+  if (conn?.status === 'pending_tenant') {
+    throw new Error('Choose which Xero organisation to use before syncing.');
+  }
   if (!conn || conn.status === 'revoked' || !conn.tenantId) {
     throw new Error('Xero is not connected for this company.');
   }
@@ -200,7 +256,8 @@ async function findByReference(
   companyId: string,
   reference: string
 ): Promise<{ id: string } | null> {
-  const where = encodeURIComponent(`Reference=="${reference.replace(/"/g, '')}"`);
+  // Ignore spends already DELETED (a rejected-then-re-approved expense must post again).
+  const where = encodeURIComponent(`Reference=="${reference.replace(/"/g, '')}" AND Status!="DELETED"`);
   const data = (await xeroFetch(companyId, `BankTransactions?where=${where}`)) as {
     BankTransactions?: Array<{ BankTransactionID: string }>;
   };
@@ -218,6 +275,9 @@ export interface CreateSpendInput {
   txnDate: string; // YYYY-MM-DD
   merchant: string;
   description?: string;
+  /** Stable idempotency key (hv-<companyId>-<expenseId>) — sent as Xero's
+   *  `Idempotency-Key` header so a retried POST can't create a second spend. */
+  idempotencyKey?: string;
 }
 
 export interface CreateSpendResult {
@@ -260,6 +320,7 @@ export async function createSpend(
   const data = (await xeroFetch(companyId, 'BankTransactions', {
     method: 'POST',
     body: JSON.stringify(body),
+    ...(input.idempotencyKey ? { headers: { 'Idempotency-Key': compactKey(input.idempotencyKey, 128) } } : {}),
   })) as {
     BankTransactions?: Array<{
       BankTransactionID: string;

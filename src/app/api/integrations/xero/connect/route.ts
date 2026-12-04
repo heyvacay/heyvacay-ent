@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { XERO } from '@/lib/config.server';
 import { buildAuthorizeUrl } from '@/lib/integrations/xero.server';
+import { newOAuthNonce, oauthNonceCookie } from '@/lib/integrations/oauthState.server';
 import { authorizeCompany } from '@/lib/auth/tenant.server';
 
 export const runtime = 'nodejs';
@@ -20,5 +21,16 @@ export async function GET(req: Request) {
       { status: 503 }
     );
   }
-  return NextResponse.redirect(buildAuthorizeUrl(companyId));
+  // Bind the consent to THIS browser + company: the nonce rides in the signed
+  // state and in an httpOnly cookie that only the Xero callback path receives.
+  const nonce = newOAuthNonce();
+  const res = NextResponse.redirect(buildAuthorizeUrl(companyId, nonce));
+  res.cookies.set(oauthNonceCookie('xero'), nonce, {
+    httpOnly: true,
+    secure: new URL(req.url).protocol === 'https:' || process.env.NODE_ENV === 'production',
+    sameSite: 'lax',
+    path: '/api/integrations/xero',
+    maxAge: 60 * 60,
+  });
+  return res;
 }

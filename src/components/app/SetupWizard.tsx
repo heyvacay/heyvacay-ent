@@ -8,7 +8,15 @@ import { useStore } from '@/lib/store';
 import { sendEmail } from '@/lib/email';
 import type { AutoPolicyMode, SignInMethod } from '@/lib/types';
 import { AutoPolicySetupStep } from './AutoPolicies';
-import { DEPARTMENT_SOURCES, DepartmentSync } from './DepartmentSync';
+import {
+  DEPARTMENT_SOURCES,
+  DepartmentHeadGrant,
+  DepartmentHeadsEditor,
+  DepartmentSync,
+  mergeHeads,
+} from './DepartmentSync';
+import type { DepartmentHeadRef } from '@/lib/types';
+import type { NormPerson } from '@/lib/integrations/directory';
 import { AUTO_POLICY_MODES } from '@/lib/autoPolicy';
 import {
   Sparkles,
@@ -124,6 +132,9 @@ export function SetupWizard({ onDone }: { onDone: () => void }) {
     setup.departments?.length ? setup.departments : ['Engineering', 'Sales', 'Operations']
   );
   const [deptInput, setDeptInput] = useState('');
+  // Head of each department — imported from the HR system or set by hand.
+  const [deptHeads, setDeptHeads] = useState<Record<string, DepartmentHeadRef>>(setup.departmentHeads ?? {});
+  const [dirPeople, setDirPeople] = useState<NormPerson[]>([]);
   // Departments can be typed in, or synced from one or more HR/identity systems.
   const [deptSources, setDeptSources] = useState<string[]>(
     setup.departmentSyncSources?.length
@@ -196,8 +207,13 @@ export function SetupWizard({ onDone }: { onDone: () => void }) {
       // never applied, so nothing ever landed in Approvals.
       setCompanyApprovalMode(requireApproval ? 'pre_approval' : 'open');
     } else if (step.key === 'departments') {
+      // Keep heads only for departments that still exist.
+      const heads = Object.fromEntries(
+        Object.entries(deptHeads).filter(([d]) => departments.some((x) => x.toLowerCase() === d.toLowerCase()))
+      );
       setCompanySetup({
         departments,
+        departmentHeads: heads,
         departmentSyncSources: deptMode === 'sync' ? deptSources : [],
       });
     } else if (step.key === 'autopolicy') {
@@ -526,12 +542,15 @@ export function SetupWizard({ onDone }: { onDone: () => void }) {
                     <DepartmentSync
                       selected={deptSources}
                       onSelected={setDeptSources}
-                      onImported={(found) =>
+                      onImported={(found, { heads, people }) => {
                         setDepartments((cur) => [
                           ...cur,
                           ...found.filter((d) => !cur.some((x) => x.toLowerCase() === d.toLowerCase())),
-                        ])
-                      }
+                        ]);
+                        // Fill heads the admin hasn't set (never overwrite a manual pick).
+                        setDeptHeads((cur) => mergeHeads(cur, heads));
+                        setDirPeople(people);
+                      }}
                     />
                   </div>
                 )}
@@ -557,6 +576,26 @@ export function SetupWizard({ onDone }: { onDone: () => void }) {
                   />
                   <Button variant="outline" onClick={addDept}>Add</Button>
                 </div>
+                {departments.length > 0 && (
+                  <div className="mt-6">
+                    <p className="text-sm font-semibold text-slate-800 dark:text-slate-100">Department heads</p>
+                    <p className="mt-1 text-xs text-slate-500">
+                      Who leads each team? Imported from your HR system when it says so (or worked out from the org
+                      chart) — change anyone, or pick from your people.
+                    </p>
+                    <div className="mt-3">
+                      <DepartmentHeadsEditor
+                        departments={departments}
+                        heads={deptHeads}
+                        onChange={setDeptHeads}
+                        people={dirPeople}
+                      />
+                    </div>
+                    <div className="mt-3">
+                      <DepartmentHeadGrant heads={deptHeads} onLinked={setDeptHeads} />
+                    </div>
+                  </div>
+                )}
               </div>
             )}
 
@@ -611,6 +650,11 @@ export function SetupWizard({ onDone }: { onDone: () => void }) {
                   <ReviewRow label="Approvals">{requireApproval ? 'Trips need approval' : 'Book freely (in policy)'}</ReviewRow>
                   <ReviewRow label="Departments">
                     {departments.length ? departments.join(', ') : 'None yet'}
+                    {Object.keys(deptHeads).length > 0 && (
+                      <span className="block text-xs text-slate-400">
+                        Heads: {Object.entries(deptHeads).map(([d, h]) => `${d} — ${h.name}`).join(' · ')}
+                      </span>
+                    )}
                     {deptMode === 'sync' && deptSources.length > 0 && (
                       <span className="block text-xs text-slate-400">
                         Synced from {deptSources.map((id) => DEPARTMENT_SOURCES.find((s) => s.id === id)?.label ?? id).join(', ')}

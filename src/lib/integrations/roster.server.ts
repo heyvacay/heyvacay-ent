@@ -5,9 +5,15 @@ import 'server-only';
  * routes (/api/integrations/roster/[provider]/…) and one shared UI panel. Each
  * provider normalizes its people to NormPerson so the client import is identical.
  *
+ * Every provider returns, per person, their title, department and MANAGER
+ * (id / email / name as the provider references them), and the directory routes
+ * add per-department HEADS (provider-stated where the API has one, otherwise
+ * derived from the reporting lines — see directory.ts). Every fetch paginates
+ * to the end of the directory (capped at DIRECTORY_CAP people).
+ *
  * Two connect styles:
  *  - apikey  : the admin pastes per-company credentials (no shared app, no IaC).
- *              e.g. Rippling, Okta, Workday.
+ *              e.g. Rippling, Okta, Workday, UKG Pro.
  *  - oauth   : the company authorizes a shared HeyVacay app (needs server
  *              secrets + IaC). e.g. Gusto, Google Workspace.
  */
@@ -22,15 +28,28 @@ import {
   type IntegrationConnection,
   type IntegrationProvider,
 } from './tokenStore.server';
+import {
+  DIRECTORY_CAP,
+  buildDirectory,
+  nextIfFull,
+  nextLink,
+  paginate,
+  pick,
+  type DirectoryResult,
+  type NormPerson,
+} from './directory';
+import {
+  isPerson,
+  mapGoogle,
+  mapGusto,
+  mapOkta,
+  mapRippling,
+  mapUkg,
+  mapWorkday,
+  type GoogleUser,
+} from './directoryMappers';
 
-export interface NormPerson {
-  firstName: string;
-  lastName: string;
-  name: string;
-  email: string;
-  title: string;
-  department: string;
-}
+export type { NormPerson, DirectoryResult } from './directory';
 
 export interface ApiKeyField {
   key: string;
@@ -41,29 +60,19 @@ export interface ApiKeyField {
 
 const REFRESH_SKEW_MS = 5 * 60 * 1000;
 
-function person(p: Partial<NormPerson>): NormPerson | null {
-  const email = (p.email || '').trim().toLowerCase();
-  const name = (p.name || `${p.firstName || ''} ${p.lastName || ''}`).trim();
-  if (!email || !name) return null;
-  return {
-    firstName: p.firstName || '',
-    lastName: p.lastName || '',
-    name,
-    email,
-    title: p.title || '',
-    department: p.department || '',
-  };
+/** People fetched from a provider plus whether the cap cut it short. */
+interface Fetched {
+  people: NormPerson[];
+  label: string;
+  truncated?: boolean;
 }
 
-/** Case-insensitive pick from a flat object by any of the candidate keys. */
-function pick(obj: Record<string, unknown>, candidates: string[]): string {
-  const lower: Record<string, unknown> = {};
-  for (const k of Object.keys(obj)) lower[k.toLowerCase().replace(/[_\s]/g, '')] = obj[k];
-  for (const c of candidates) {
-    const v = lower[c.toLowerCase().replace(/[_\s]/g, '')];
-    if (typeof v === 'string' && v.trim()) return v.trim();
-  }
-  return '';
+/** Pull an array out of `{ <key>: [...] }` or a bare array. */
+function arrayOf(data: unknown, keys: string[]): Record<string, unknown>[] {
+  if (Array.isArray(data)) return data as Record<string, unknown>[];
+  const o = (data ?? {}) as Record<string, unknown>;
+  for (const k of keys) if (Array.isArray(o[k])) return o[k] as Record<string, unknown>[];
+  return [];
 }
 
 /* ------------------------------------------------------------------ */
@@ -74,38 +83,55 @@ interface ApiKeyProvider {
   kind: 'apikey';
   fields: ApiKeyField[];
   help?: string;
-  /** Validate + fetch; throws a friendly error on bad creds. */
-  fetch(creds: Record<string, string>): Promise<{ people: NormPerson[]; label: string }>;
+  /** Validate + fetch the whole directory; throws a friendly error on bad creds. */
+  fetch(creds: Record<string, string>): Promise<Fetched>;
 }
 
+/**
+ * Rippling Platform API — GET /platform/api/employees, offset/limit paging
+ * (limit ≤ 100). Employee fields used: id, firstName, lastName, workEmail,
+ * title, department, manager (the manager's employee id). Department may come
+ * back as an id, so we also read /platform/api/departments to name it.
+ */
 const rippling: ApiKeyProvider = {
   kind: 'apikey',
   fields: [{ key: 'apiKey', label: 'API key', type: 'password', placeholder: 'Rippling API key' }],
   help: 'Create an API key in Rippling → Settings → API / Custom integrations.',
   async fetch(creds) {
-    const res = await fetch('https://api.rippling.com/platform/api/employees?limit=500', {
-      headers: { Authorization: `Bearer ${creds.apiKey}`, Accept: 'application/json' },
-      cache: 'no-store',
+    const h = { Authorization: `Bearer ${creds.apiKey}`, Accept: 'application/json' };
+    const base = 'https://api.rippling.com/platform/api';
+    const LIMIT = 100;
+    const deptNames = new Map<string, string>();
+    try {
+      const d = await fetch(`${base}/departments?limit=1000`, { headers: h, cache: 'no-store' });
+      if (d.ok) {
+        for (const r of arrayOf(await d.json().catch(() => null), ['results', 'data'])) {
+          const id = pick(r, ['id']);
+          const name = pick(r, ['name']);
+          if (id && name) deptNames.set(id, name);
+        }
+      }
+    } catch {
+      /* department names are a nicety */
+    }
+    const { items, truncated } = await paginate<Record<string, unknown>, number>(0, async (offset) => {
+      const res = await fetch(`${base}/employees?limit=${LIMIT}&offset=${offset}`, { headers: h, cache: 'no-store' });
+      if (res.status === 401 || res.status === 403) throw new Error('Rippling rejected the API key.');
+      if (!res.ok) throw new Error(`Rippling API ${res.status}`);
+      const rows = arrayOf(await res.json().catch(() => null), ['results', 'data']);
+      return { items: rows, next: nextIfFull(rows.length, LIMIT, offset + rows.length) };
     });
-    if (res.status === 401 || res.status === 403) throw new Error('Rippling rejected the API key.');
-    if (!res.ok) throw new Error(`Rippling API ${res.status}`);
-    const data = (await res.json().catch(() => null)) as unknown;
-    const arr = Array.isArray(data) ? data : ((data as { results?: unknown[] })?.results ?? []);
-    const people = (arr as Record<string, unknown>[])
-      .map((e) =>
-        person({
-          firstName: pick(e, ['firstName', 'first_name']),
-          lastName: pick(e, ['lastName', 'last_name']),
-          email: pick(e, ['workEmail', 'work_email', 'email']),
-          title: pick(e, ['title', 'jobTitle', 'job_title']),
-          department: pick(e, ['department', 'departmentName']),
-        })
-      )
-      .filter((x): x is NormPerson => !!x);
-    return { people, label: 'Rippling' };
+    const people = items.map((e) => mapRippling(e, deptNames)).filter(isPerson);
+    return { people, label: 'Rippling', truncated };
   },
 };
 
+/**
+ * Okta Users API — GET /api/v1/users, cursor paging via the Link rel="next"
+ * header (limit ≤ 200). Profile fields used: firstName, lastName, email/login,
+ * title, department, managerId (often an employee number or Okta id), manager
+ * (display name), employeeNumber.
+ */
 const okta: ApiKeyProvider = {
   kind: 'apikey',
   fields: [
@@ -115,29 +141,35 @@ const okta: ApiKeyProvider = {
   help: 'Create a token in Okta → Security → API → Tokens.',
   async fetch(creds) {
     const domain = creds.domain.replace(/^https?:\/\//, '').replace(/\/+$/, '');
-    const res = await fetch(`https://${domain}/api/v1/users?limit=200`, {
-      headers: { Authorization: `SSWS ${creds.apiToken}`, Accept: 'application/json' },
-      cache: 'no-store',
-    });
-    if (res.status === 401 || res.status === 403) throw new Error('Okta rejected the API token.');
-    if (!res.ok) throw new Error(`Okta API ${res.status}`);
-    const data = (await res.json().catch(() => null)) as Array<{ profile?: Record<string, unknown> }> | null;
-    const people = (data ?? [])
-      .map((u) => {
-        const p = u.profile || {};
-        return person({
-          firstName: pick(p, ['firstName']),
-          lastName: pick(p, ['lastName']),
-          email: pick(p, ['email', 'login']),
-          title: pick(p, ['title']),
-          department: pick(p, ['department']),
+    const origin = `https://${domain}`;
+    const { items, truncated } = await paginate<Record<string, unknown>, string>(
+      `${origin}/api/v1/users?limit=200`,
+      async (url) => {
+        // Only ever follow links on the tenant's own host.
+        if (new URL(url).origin !== origin) return { items: [] };
+        const res = await fetch(url, {
+          headers: { Authorization: `SSWS ${creds.apiToken}`, Accept: 'application/json' },
+          cache: 'no-store',
         });
-      })
-      .filter((x): x is NormPerson => !!x);
-    return { people, label: domain };
+        if (res.status === 401 || res.status === 403) throw new Error('Okta rejected the API token.');
+        if (!res.ok) throw new Error(`Okta API ${res.status}`);
+        const rows = arrayOf(await res.json().catch(() => null), []);
+        return { items: rows, next: nextLink(res.headers.get('link')) };
+      }
+    );
+    const people = items.map(mapOkta).filter(isPerson);
+    return { people, label: domain, truncated };
   },
 };
 
+/**
+ * Workday — a Report-as-a-Service (RaaS) custom report. RaaS returns the whole
+ * report in one response (`Report_Entry`, no paging parameters), so there is
+ * nothing to page; we still enforce the cap. The report should include the
+ * worker's Manager (Workday's "Manager" = the supervisory organization's
+ * manager) and, ideally, the Supervisory Organization's Manager column — when
+ * present that is used directly as the department head.
+ */
 const workday: ApiKeyProvider = {
   kind: 'apikey',
   fields: [
@@ -145,7 +177,8 @@ const workday: ApiKeyProvider = {
     { key: 'username', label: 'ISU username', placeholder: 'integration-user@tenant' },
     { key: 'password', label: 'ISU password', type: 'password' },
   ],
-  help: 'Use a Workday Report-as-a-Service (RaaS) report that outputs workers with name, email, title and department, plus an Integration System User (ISU).',
+  help:
+    'Use a Workday Report-as-a-Service (RaaS) report that outputs workers with Employee ID, name, work email, business title, supervisory organization (department), Manager (+ Manager email / ID) and the Supervisory Organization Manager, plus an Integration System User (ISU).',
   async fetch(creds) {
     const url = creds.reportUrl.includes('format=') ? creds.reportUrl : `${creds.reportUrl}${creds.reportUrl.includes('?') ? '&' : '?'}format=json`;
     const auth = Buffer.from(`${creds.username}:${creds.password}`).toString('base64');
@@ -156,23 +189,19 @@ const workday: ApiKeyProvider = {
     if (res.status === 401 || res.status === 403) throw new Error('Workday rejected the ISU credentials.');
     if (!res.ok) throw new Error(`Workday RaaS ${res.status}`);
     const data = (await res.json().catch(() => null)) as { Report_Entry?: Record<string, unknown>[] } | null;
-    const rows = data?.Report_Entry || [];
-    const people = rows
-      .map((r) =>
-        person({
-          firstName: pick(r, ['firstName', 'First_Name', 'legalFirstName']),
-          lastName: pick(r, ['lastName', 'Last_Name', 'legalLastName']),
-          name: pick(r, ['name', 'workerName', 'fullName', 'Worker']),
-          email: pick(r, ['email', 'workEmail', 'primaryWorkEmail', 'Email_Address']),
-          title: pick(r, ['title', 'jobTitle', 'businessTitle', 'Job_Title']),
-          department: pick(r, ['department', 'Department', 'costCenter', 'Supervisory_Organization']),
-        })
-      )
-      .filter((x): x is NormPerson => !!x);
-    return { people, label: 'Workday' };
+    const all = data?.Report_Entry || [];
+    const rows = all.slice(0, DIRECTORY_CAP);
+    const people = rows.map(mapWorkday).filter(isPerson);
+    return { people, label: 'Workday', truncated: all.length > rows.length };
   },
 };
 
+/**
+ * UKG Pro — personnel REST API, page / per_page paging (per_page ≤ 100).
+ * employee-demographic-details gives name + work email; employment-details
+ * adds job title, org levels and the supervisor (supervisorEmployeeID,
+ * supervisorFirstName/LastName). The two are joined on employeeID.
+ */
 const ukg: ApiKeyProvider = {
   kind: 'apikey',
   fields: [
@@ -182,7 +211,7 @@ const ukg: ApiKeyProvider = {
     { key: 'password', label: 'Service account password', type: 'password' },
   ],
   help:
-    'In UKG Pro → System Configuration → Security → Web Services, create a service account and note its username/password, then copy your Customer API Key and your data-center Service URL (e.g. https://service5.ultipro.com). Read-only is enough.',
+    'In UKG Pro → System Configuration → Security → Web Services, create a service account and note its username/password, then copy your Customer API Key and your data-center Service URL (e.g. https://service5.ultipro.com). Read-only is enough (Employee Demographic Details + Employment Details).',
   async fetch(creds) {
     const base = (creds.serviceUrl || '').trim().replace(/^(?!https?:\/\/)/, 'https://').replace(/\/+$/, '');
     if (!base) throw new Error('A UKG Pro Service URL is required.');
@@ -192,45 +221,38 @@ const ukg: ApiKeyProvider = {
       Authorization: `Basic ${auth}`,
       Accept: 'application/json',
     };
-    // UKG Pro REST — Get Employee Demographic Details (the documented personnel
-    // endpoint that returns name + work email + job/department). Paginated via
-    // page / per_page (per_page max 100).
-    const res = await fetch(`${base}/personnel/v1/employee-demographic-details?per_page=100&page=1`, {
-      headers,
-      cache: 'no-store',
-    });
-    if (res.status === 401 || res.status === 403)
-      throw new Error('UKG Pro rejected the credentials (check the Customer API Key and service account).');
-    if (res.status === 404)
-      throw new Error('UKG Pro endpoint not found — double-check the Service URL for your data center.');
-    if (!res.ok) throw new Error(`UKG Pro API ${res.status}`);
-    const data = (await res.json().catch(() => null)) as unknown;
-    // Response may be a bare array or wrapped ({ employeeDetails | data | results }).
-    const arr = Array.isArray(data)
-      ? data
-      : ((data as { employeeDetails?: unknown[]; data?: unknown[]; results?: unknown[] })?.employeeDetails ??
-         (data as { data?: unknown[] })?.data ??
-         (data as { results?: unknown[] })?.results ??
-         []);
-    const people = (arr as Record<string, unknown>[])
-      .map((e) =>
-        person({
-          firstName: pick(e, ['firstName', 'first_name', 'FirstName']),
-          lastName: pick(e, ['lastName', 'last_name', 'LastName']),
-          email: pick(e, ['emailAddress', 'workEmail', 'email', 'EmailAddress']),
-          title: pick(e, ['jobTitle', 'jobDescription', 'title', 'JobTitle']),
-          department: pick(e, [
-            'orgLevel2Description',
-            'orgLevel1Description',
-            'department',
-            'departmentName',
-            'location',
-            'OrgLevel2Description',
-          ]),
-        })
-      )
-      .filter((x): x is NormPerson => !!x);
-    return { people, label: 'UKG Pro' };
+    const PER = 100;
+    const pages = (path: string, strict: boolean) =>
+      paginate<Record<string, unknown>, number>(1, async (page) => {
+        const res = await fetch(`${base}${path}?per_page=${PER}&page=${page}`, { headers, cache: 'no-store' });
+        if (strict) {
+          if (res.status === 401 || res.status === 403)
+            throw new Error('UKG Pro rejected the credentials (check the Customer API Key and service account).');
+          if (res.status === 404)
+            throw new Error('UKG Pro endpoint not found — double-check the Service URL for your data center.');
+          if (!res.ok) throw new Error(`UKG Pro API ${res.status}`);
+        } else if (!res.ok) {
+          return { items: [] };
+        }
+        const rows = arrayOf(await res.json().catch(() => null), ['employeeDetails', 'data', 'results']);
+        return { items: rows, next: nextIfFull(rows.length, PER, page + 1) };
+      });
+    const demo = await pages('/personnel/v1/employee-demographic-details', true);
+    // Employment details carry the supervisor; best-effort (older service
+    // accounts may lack the permission — we still import names + departments).
+    const empl = await pages('/personnel/v1/employment-details', false).catch(() => ({ items: [], truncated: false }));
+    const byEmp = new Map<string, Record<string, unknown>>();
+    for (const r of empl.items) {
+      const id = pick(r, ['employeeID', 'employeeId']);
+      if (id) byEmp.set(id.toLowerCase(), r);
+    }
+    const people = demo.items
+      .map((e) => {
+        const id = pick(e, ['employeeID', 'employeeId', 'EmployeeID']);
+        return mapUkg({ ...(byEmp.get(id.toLowerCase()) || {}), ...e });
+      })
+      .filter(isPerson);
+    return { people, label: 'UKG Pro', truncated: demo.truncated };
   },
 };
 
@@ -250,10 +272,29 @@ interface OAuthProvider {
   scope(): string;
   /** Extra authorize params (Google needs access_type/prompt). */
   authorizeExtra?(): Record<string, string>;
-  /** Fetch directory with a valid access token; returns people + a display label. */
-  fetch(accessToken: string): Promise<{ people: NormPerson[]; label: string }>;
+  /** Fetch the whole directory with a valid access token. */
+  fetch(accessToken: string): Promise<Fetched>;
+  /** Cheap display label right after connect (no full directory read). */
+  describe?(accessToken: string): Promise<string>;
 }
 
+async function gustoCompany(accessToken: string): Promise<{ id?: string; name?: string }> {
+  const h = { Authorization: `Bearer ${accessToken}`, Accept: 'application/json' };
+  const meRes = await fetch(`${GUSTO.apiBase}/v1/me`, { headers: h, cache: 'no-store' });
+  if (!meRes.ok) throw new Error(`Gusto /me ${meRes.status}`);
+  const me = (await meRes.json().catch(() => null)) as {
+    roles?: { payroll_admin?: { companies?: { uuid?: string; id?: number; name?: string }[] } };
+  } | null;
+  const company = me?.roles?.payroll_admin?.companies?.[0];
+  return { id: company?.uuid || (company?.id != null ? String(company.id) : undefined), name: company?.name };
+}
+
+/**
+ * Gusto — GET /v1/companies/{id}/employees, page / per paging (per ≤ 100).
+ * Fields used: uuid, first_name, last_name, work_email/email, department,
+ * manager_uuid, jobs[] (primary job title). Gusto has no department-head
+ * field, so heads are derived from manager_uuid.
+ */
 const gusto: OAuthProvider = {
   kind: 'oauth',
   authProviderName: 'Gusto',
@@ -264,33 +305,34 @@ const gusto: OAuthProvider = {
   authorizeUrl: () => GUSTO.authorizeUrl || `${GUSTO.apiBase}/oauth/authorize`,
   tokenUrl: () => GUSTO.tokenUrl || `${GUSTO.apiBase}/oauth/token`,
   scope: () => '',
+  async describe(accessToken) {
+    return (await gustoCompany(accessToken)).name || 'Gusto';
+  },
   async fetch(accessToken) {
     const h = { Authorization: `Bearer ${accessToken}`, Accept: 'application/json' };
-    const meRes = await fetch(`${GUSTO.apiBase}/v1/me`, { headers: h, cache: 'no-store' });
-    if (!meRes.ok) throw new Error(`Gusto /me ${meRes.status}`);
-    const me = (await meRes.json().catch(() => null)) as { roles?: { payroll_admin?: { companies?: { uuid?: string; id?: number; name?: string }[] } } } | null;
-    const companies = me?.roles?.payroll_admin?.companies || [];
-    const company = companies[0];
-    const companyId = company?.uuid || company?.id;
-    if (!companyId) return { people: [], label: 'Gusto' };
-    const empRes = await fetch(`${GUSTO.apiBase}/v1/companies/${companyId}/employees`, { headers: h, cache: 'no-store' });
-    if (!empRes.ok) throw new Error(`Gusto employees ${empRes.status}`);
-    const emps = (await empRes.json().catch(() => null)) as Record<string, unknown>[] | null;
-    const people = (emps ?? [])
-      .map((e) =>
-        person({
-          firstName: pick(e, ['first_name']),
-          lastName: pick(e, ['last_name']),
-          email: pick(e, ['email', 'work_email']),
-          title: (((e.jobs as { title?: string }[]) || [])[0]?.title) || '',
-          department: ((((e.jobs as { department?: string }[]) || [])[0]?.department)) || '',
-        })
-      )
-      .filter((x): x is NormPerson => !!x);
-    return { people, label: company?.name || 'Gusto' };
+    const company = await gustoCompany(accessToken);
+    if (!company.id) return { people: [], label: 'Gusto' };
+    const PER = 100;
+    const { items, truncated } = await paginate<Record<string, unknown>, number>(1, async (page) => {
+      const res = await fetch(`${GUSTO.apiBase}/v1/companies/${encodeURIComponent(company.id!)}/employees?page=${page}&per=${PER}`, {
+        headers: h,
+        cache: 'no-store',
+      });
+      if (!res.ok) throw new Error(`Gusto employees ${res.status}`);
+      const rows = arrayOf(await res.json().catch(() => null), []);
+      return { items: rows, next: nextIfFull(rows.length, PER, page + 1) };
+    });
+    const people = items.map(mapGusto).filter(isPerson);
+    return { people, label: company.name || 'Gusto', truncated };
   },
 };
 
+/**
+ * Google Workspace Admin SDK Directory — users.list, nextPageToken paging
+ * (maxResults ≤ 500). Fields used: id, primaryEmail, name, organizations[]
+ * (primary → title + department), relations[] where type = "manager" (value is
+ * the manager's email), externalIds[] type = "organization" (employee id).
+ */
 const google: OAuthProvider = {
   kind: 'oauth',
   authProviderName: 'Google',
@@ -302,27 +344,27 @@ const google: OAuthProvider = {
   tokenUrl: () => GOOGLE_WS.tokenUrl,
   scope: () => GOOGLE_WS.scope,
   authorizeExtra: () => ({ access_type: 'offline', prompt: 'consent', include_granted_scopes: 'true' }),
+  async describe() {
+    return 'Google Workspace';
+  },
   async fetch(accessToken) {
-    const res = await fetch(
-      'https://admin.googleapis.com/admin/directory/v1/users?customer=my_customer&maxResults=200&orderBy=email',
-      { headers: { Authorization: `Bearer ${accessToken}`, Accept: 'application/json' }, cache: 'no-store' }
-    );
-    if (res.status === 401 || res.status === 403) throw new Error('Google rejected the request (the account must be a Workspace admin).');
-    if (!res.ok) throw new Error(`Google Directory ${res.status}`);
-    const data = (await res.json().catch(() => null)) as { users?: Array<{ name?: { givenName?: string; familyName?: string; fullName?: string }; primaryEmail?: string; organizations?: { title?: string; department?: string }[] }> } | null;
-    const people = (data?.users ?? [])
-      .map((u) =>
-        person({
-          firstName: u.name?.givenName || '',
-          lastName: u.name?.familyName || '',
-          name: u.name?.fullName || '',
-          email: u.primaryEmail || '',
-          title: u.organizations?.[0]?.title || '',
-          department: u.organizations?.[0]?.department || '',
-        })
-      )
-      .filter((x): x is NormPerson => !!x);
-    return { people, label: 'Google Workspace' };
+    const { items, truncated } = await paginate<GoogleUser, string>('', async (pageToken) => {
+      const u = new URL('https://admin.googleapis.com/admin/directory/v1/users');
+      u.searchParams.set('customer', 'my_customer');
+      u.searchParams.set('maxResults', '500');
+      u.searchParams.set('orderBy', 'email');
+      if (pageToken) u.searchParams.set('pageToken', pageToken);
+      const res = await fetch(u.toString(), {
+        headers: { Authorization: `Bearer ${accessToken}`, Accept: 'application/json' },
+        cache: 'no-store',
+      });
+      if (res.status === 401 || res.status === 403) throw new Error('Google rejected the request (the account must be a Workspace admin).');
+      if (!res.ok) throw new Error(`Google Directory ${res.status}`);
+      const data = (await res.json().catch(() => null)) as { users?: GoogleUser[]; nextPageToken?: string } | null;
+      return { items: data?.users ?? [], next: data?.nextPageToken || null };
+    });
+    const people = items.map(mapGoogle).filter(isPerson);
+    return { people, label: 'Google Workspace', truncated };
   },
 };
 
@@ -395,17 +437,20 @@ export async function rosterConnectApiKey(
   }
 }
 
-/** Fetch + normalize the directory for a connected provider. */
-export async function rosterDirectory(providerId: string, companyId: string): Promise<NormPerson[]> {
+/**
+ * Fetch + normalize the whole directory for a connected provider: people (with
+ * manager linked) and departments (with head + where it came from).
+ */
+export async function rosterDirectory(providerId: string, companyId: string): Promise<DirectoryResult> {
   const provider = getRosterProvider(providerId);
   if (!provider) throw new Error('Unknown provider.');
   const conn = await getConnection(companyId, providerId as IntegrationProvider);
   if (!conn || conn.status !== 'connected') throw new Error(`${providerId} is not connected for this company.`);
-  if (provider.kind === 'apikey') {
-    return (await provider.fetch(conn.config || {})).people;
-  }
-  const accessToken = await getValidOAuthToken(providerId, companyId);
-  return (await provider.fetch(accessToken)).people;
+  const fetched =
+    provider.kind === 'apikey'
+      ? await provider.fetch(conn.config || {})
+      : await provider.fetch(await getValidOAuthToken(providerId, companyId));
+  return buildDirectory(fetched.people, fetched.truncated);
 }
 
 export async function rosterDisconnect(providerId: string, companyId: string): Promise<void> {
@@ -469,7 +514,7 @@ export async function rosterHandleCallback(
     const now = Date.now();
     let label = provider.authProviderName;
     try {
-      label = (await provider.fetch(tok.access_token)).label || label;
+      label = (provider.describe ? await provider.describe(tok.access_token) : '') || label;
     } catch {
       /* non-fatal; store anyway */
     }

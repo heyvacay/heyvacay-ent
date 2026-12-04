@@ -12,5 +12,5 @@
     "plugins": []
   },
   "include": [],
-  "files": ["reporting.test.ts"]
+  "files": ["reporting.test.ts", "integrations.test.ts"]
 }

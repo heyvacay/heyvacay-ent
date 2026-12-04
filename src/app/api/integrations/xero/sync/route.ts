@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { getConnection } from '@/lib/integrations/tokenStore.server';
 import { createSpend } from '@/lib/integrations/xero.server';
+import { postOnce } from '@/lib/integrations/syncLedger.server';
 import { authorizeCompany } from '@/lib/auth/tenant.server';
 
 export const runtime = 'nodejs';
@@ -34,6 +35,9 @@ export async function POST(req: Request) {
   if (!expenses.length) return NextResponse.json({ error: 'No expenses to sync.' }, { status: 400 });
 
   const conn = await getConnection(companyId, 'xero');
+  if (conn?.status === 'pending_tenant') {
+    return NextResponse.json({ error: 'Choose which Xero organisation to use first.' }, { status: 409 });
+  }
   if (!conn || conn.status === 'revoked') {
     return NextResponse.json({ error: 'Xero is not connected for this company.' }, { status: 409 });
   }
@@ -62,15 +66,29 @@ export async function POST(req: Request) {
       continue;
     }
     try {
-      const r = await createSpend(companyId, {
-        expenseId: e.id,
-        expenseAccountCode,
-        paymentAccountId: conn.paymentAccountId,
-        amount: Number(e.amount) || 0,
-        txnDate: e.date,
-        merchant: e.merchant || 'Expense',
-        description: e.note,
-      });
+      // Ledger claim + lock (see syncLedger.server.ts); the key is also sent
+      // to Xero as the Idempotency-Key header.
+      const once = await postOnce(companyId, 'xero', e.id, (idempotencyKey) =>
+        createSpend(companyId, {
+          expenseId: e.id,
+          expenseAccountCode,
+          paymentAccountId: conn.paymentAccountId!,
+          amount: Number(e.amount) || 0,
+          txnDate: e.date,
+          merchant: e.merchant || 'Expense',
+          description: e.note,
+          idempotencyKey,
+        })
+      );
+      if (once.status === 'busy') {
+        results.push({ id: e.id, ok: false, error: 'Already being posted from another session — will retry.' });
+        continue;
+      }
+      if (once.status === 'already_posted') {
+        results.push({ id: e.id, ok: true, viewUrl: once.viewUrl, verified: true, duplicate: true });
+        continue;
+      }
+      const r = once.result;
       results.push({
         id: e.id,
         ok: true,

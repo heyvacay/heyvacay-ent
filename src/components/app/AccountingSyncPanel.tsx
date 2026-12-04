@@ -56,6 +56,8 @@ interface StatusResp {
   connectedAt: string | null;
   accountMap: Record<string, string>;
   paymentAccountId: string | null;
+  /** Xero: organisations granted by a multi-org consent, awaiting a choice. */
+  tenants?: { tenantId: string; tenantName?: string }[];
 }
 
 interface SyncResultRow {
@@ -196,6 +198,8 @@ export function AccountingSyncPanel({
     const conn = params.get('conn');
     if (conn === 'connected') {
       setBanner({ kind: 'ok', text: `Connected to ${provider.name}${params.get('company') ? ` — ${params.get('company')}` : ''}.` });
+    } else if (conn === 'choose_org') {
+      setBanner({ kind: 'ok', text: `Authorized — now choose which ${provider.name} organisation HeyVacay should post to.` });
     } else if (conn === 'error') {
       setBanner({ kind: 'err', text: `${provider.name} connection failed: ${params.get('reason') || 'unknown error'}.` });
     }
@@ -300,6 +304,30 @@ export function AccountingSyncPanel({
     }
   };
 
+  // Multi-organisation consent: the admin must pick the books explicitly.
+  const [tenantPick, setTenantPick] = useState('');
+  const [choosing, setChoosing] = useState(false);
+  const chooseTenant = async () => {
+    if (!tenantPick) return;
+    setChoosing(true);
+    try {
+      const res = await fetch(`${api}/tenant`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ companyId, tenantId: tenantPick }),
+      });
+      const d = await res.json().catch(() => null);
+      if (!res.ok) {
+        setBanner({ kind: 'err', text: d?.error || 'Could not select that organisation.' });
+        return;
+      }
+      setBanner({ kind: 'ok', text: `Connected to ${provider.name}${d?.companyName ? ` — ${d.companyName}` : ''}.` });
+      await loadStatus();
+    } finally {
+      setChoosing(false);
+    }
+  };
+
   const disconnect = async () => {
     setDisconnecting(true);
     try {
@@ -359,7 +387,48 @@ export function AccountingSyncPanel({
         </Card>
       )}
 
-      {status && status.serverConfigured && !status.connected && (
+      {status && status.serverConfigured && !status.connected && status.status === 'pending_tenant' && (
+        <Card className="max-w-xl">
+          <h2 className="font-display text-lg font-bold text-slate-900">Which {provider.name} organisation?</h2>
+          <p className="mt-1 text-sm text-slate-500">
+            Your {provider.name} sign-in gave access to more than one organisation. Pick the books that belong to{' '}
+            <span className="font-semibold text-slate-700">{state.company.name}</span> — approved expenses will post
+            only there.
+          </p>
+          <div className="mt-4 space-y-2" role="radiogroup" aria-label={`${provider.name} organisation`}>
+            {(status.tenants || []).map((t) => (
+              <label
+                key={t.tenantId}
+                className={`flex cursor-pointer items-center gap-3 rounded-xl border p-3 text-sm transition ${
+                  tenantPick === t.tenantId ? 'border-brand bg-brand/5 ring-1 ring-brand/40' : 'border-slate-200 hover:border-slate-300'
+                }`}
+              >
+                <input
+                  type="radio"
+                  name="xero-tenant"
+                  value={t.tenantId}
+                  checked={tenantPick === t.tenantId}
+                  onChange={() => setTenantPick(t.tenantId)}
+                />
+                <span className="min-w-0">
+                  <span className="block font-semibold text-slate-800">{t.tenantName || 'Unnamed organisation'}</span>
+                  <span className="block truncate text-xs text-slate-400">{t.tenantId}</span>
+                </span>
+              </label>
+            ))}
+          </div>
+          <div className="mt-5 flex flex-wrap gap-2">
+            <Button onClick={chooseTenant} disabled={!tenantPick || choosing}>
+              {choosing ? 'Saving…' : 'Use this organisation'}
+            </Button>
+            <Button variant="ghost" onClick={disconnect} disabled={disconnecting}>
+              Cancel
+            </Button>
+          </div>
+        </Card>
+      )}
+
+      {status && status.serverConfigured && !status.connected && status.status !== 'pending_tenant' && (
         <Card className="max-w-xl">
           <h2 className="font-display text-lg font-bold text-slate-900">Connect {integration.name}</h2>
           <p className="mt-1 text-sm text-slate-500">

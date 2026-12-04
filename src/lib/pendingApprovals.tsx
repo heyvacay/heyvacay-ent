@@ -39,6 +39,7 @@ import {
 import { useRouter } from 'next/navigation';
 import { useStore } from './store';
 import { sendEmail } from './email';
+import { notifyChat } from './notify';
 import { dateRange } from './format';
 import type { AutoBookResult } from './approvalBooking';
 
@@ -211,6 +212,21 @@ export function PendingApprovalsProvider({ children }: { children: ReactNode }) 
       const traveler = userById(b.travelerId);
       const travelerName = b.guestName || traveler?.name;
       const booked = res.status === 'booked' || res.status === 'live_off';
+      // Chat twin of the emails below (deduped server-side across admin tabs).
+      notifyChat(state.company.id, { kind: 'approval_decided', approved: true, traveler: travelerName, title: b.title, note: entry.noteVisible ?? true ? entry.note : undefined }, `${b.id}:approved`);
+      if (booked)
+        notifyChat(
+          state.company.id,
+          {
+            kind: 'booking_confirmed',
+            traveler: travelerName,
+            title: b.title,
+            dates: dateRange(b.startDate, b.endDate),
+            amount: res.status === 'booked' ? res.amount || b.price : b.price,
+            href: '/app/bookings',
+          },
+          `${b.id}:confirmed`
+        );
       if (traveler?.email) {
         sendEmail('approvalDecided', traveler.email, {
           travelerName: travelerName ?? traveler.name,

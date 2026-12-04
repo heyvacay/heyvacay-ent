@@ -22,6 +22,7 @@ import {
   patchConnection,
   type IntegrationConnection,
 } from './tokenStore.server';
+import { compactKey } from './ledgerCore';
 
 const PROVIDER = 'quickbooks' as const;
 /** Refresh the access token when it's within this window of expiring. */
@@ -291,6 +292,9 @@ export interface CreatePurchaseInput {
   /** "CreditCard" (company card) or "Cash" (personal / reimbursable). */
   paymentType?: 'CreditCard' | 'Cash';
   vendorId?: string;
+  /** Stable idempotency key (hv-<companyId>-<expenseId>) — sent as QuickBooks'
+   *  `requestid` so a retried create returns the original instead of duplicating. */
+  idempotencyKey?: string;
 }
 
 export interface CreatePurchaseResult {
@@ -381,7 +385,9 @@ export async function createPurchase(
   if (input.vendorId) {
     body.EntityRef = { value: input.vendorId, type: 'Vendor' };
   }
-  const data = (await qboFetch(accessToken, realmId, 'purchase', {
+  // QuickBooks dedupes creates that carry the same requestid (≤ 50 chars).
+  const reqId = input.idempotencyKey ? compactKey(input.idempotencyKey, 50) : '';
+  const data = (await qboFetch(accessToken, realmId, reqId ? `purchase?requestid=${encodeURIComponent(reqId)}` : 'purchase', {
     method: 'POST',
     body: JSON.stringify(body),
   })) as {
