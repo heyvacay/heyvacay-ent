@@ -35,23 +35,24 @@ env:
 
 jobs:
   test:
-    name: Lint & Type Check
+    name: Lint, Type Check & Tests
     runs-on: ubuntu-latest
     if: |
       (github.event_name != 'pull_request' || github.event.pull_request.merged == true) &&
-      !github.event.inputs.skip_tests
+      inputs.skip_tests != true
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.merge_commit_sha || github.sha }}
       - uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22'
           cache: 'npm'
           cache-dependency-path: package-lock.json
       - run: npm ci
       - run: npm run lint
       - run: npm run type-check
+      - run: npm test
 
   build-and-deploy:
     name: Build and Deploy

@@ -2,7 +2,7 @@
   "name": "heyvacay-ent",
   "version": "0.1.0",
   "private": true,
-  "description": "HeyVacay Enterprise — corporate travel + expense program (ent.heyvacay.co)",
+  "description": "HeyVacay Enterprise \u2014 corporate travel + expense program (ent.heyvacay.co)",
   "scripts": {
     "dev": "next dev",
     "build": "next build",
@@ -44,5 +44,8 @@
     "postcss": "^8",
     "tailwindcss": "^4.1.13",
     "typescript": "^5"
+  },
+  "engines": {
+    "node": ">=22"
   }
 }
