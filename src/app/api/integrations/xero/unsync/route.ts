@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { getConnection } from '@/lib/integrations/tokenStore.server';
 import { deleteSpend } from '@/lib/integrations/xero.server';
+import { markRemoved } from '@/lib/integrations/syncLedger.server';
 import { authorizeCompany } from '@/lib/auth/tenant.server';
 
 export const runtime = 'nodejs';
@@ -52,6 +53,8 @@ export async function POST(req: Request) {
   for (const id of ids) {
     try {
       const r = await deleteSpend(companyId, id);
+      // Free the ledger so a later re-approval posts again (with a fresh key).
+      await markRemoved(companyId, 'xero', id);
       results.push({ id, ok: true, removed: r.removed, notFound: r.notFound });
     } catch (err) {
       results.push({ id, ok: false, error: (err as Error).message.slice(0, 200) });

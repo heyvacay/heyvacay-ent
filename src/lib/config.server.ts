@@ -389,6 +389,28 @@ export const SLACK = {
 export const INTEGRATIONS_TABLE =
   process.env.INTEGRATIONS_DDB_TABLE || 'stage-heyvacay-ent-integrations';
 
+/**
+ * AES-256-GCM key for integration credentials at rest (OAuth tokens, pasted
+ * API keys, webhook URLs) in INTEGRATIONS_TABLE — 32 random bytes as base64 or
+ * hex (`openssl rand -base64 32`). Secret: add it to the ENT Secrets Manager
+ * secret. When unset, tokenStore logs a loud warning and uses a key derived
+ * (HKDF) from CONFIGURED_SERVER_SECRET (AUTH_SESSION_SECRET, else
+ * ENT_BACKEND_SERVICE_TOKEN; in production with neither, a per-process random
+ * key — tokens then don't survive a restart) — rotating that secret would make the
+ * stored tokens unreadable (connections show as needing a reconnect). Rows
+ * sealed with the derived key are re-sealed with this key on first read once
+ * it's set. See integrations/tokenCrypto.ts.
+ */
+export const INTEGRATION_TOKEN_KEY = process.env.INTEGRATION_TOKEN_KEY || '';
+
+/**
+ * The per-environment server secret integration keys may be DERIVED from
+ * (OAuth state signing, the token-encryption fallback) — the raw configured
+ * value only, never a repo-visible default. Empty when neither is set.
+ */
+export const CONFIGURED_SERVER_SECRET =
+  process.env.AUTH_SESSION_SECRET || process.env.ENT_BACKEND_SERVICE_TOKEN || '';
+
 /** Per-company workspace table (users, policies, budgets, bookings, expenses,
  *  events and settings — one normalized item per entity). */
 export const WORKSPACE_TABLE =
@@ -435,11 +457,11 @@ export const APP_BASE_URL = (
 ).replace(/\/+$/, '');
 
 /**
- * Secret used to HMAC-sign the OAuth `state` parameter so the callback can
- * trust the company id it carries. Defaults to the enterprise service token
- * (already a per-env secret); override with QUICKBOOKS_STATE_SECRET.
+ * EXPLICIT secret for HMAC-signing the OAuth `state` parameter (QUICKBOOKS_STATE_SECRET,
+ * or OAUTH_STATE_SECRET). Empty when neither is set — then
+ * integrations/oauthState.server.ts → oauthStateSecret() derives one from
+ * CONFIGURED_SERVER_SECRET, and only outside production falls back to a fixed
+ * dev value. Never read this directly to sign; use oauthStateSecret().
  */
 export const OAUTH_STATE_SECRET =
-  process.env.QUICKBOOKS_STATE_SECRET ||
-  process.env.ENT_BACKEND_SERVICE_TOKEN ||
-  'hv-ent-oauth-state-fallback';
+  process.env.QUICKBOOKS_STATE_SECRET || process.env.OAUTH_STATE_SECRET || '';

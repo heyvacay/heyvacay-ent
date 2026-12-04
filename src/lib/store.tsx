@@ -63,6 +63,7 @@ import {
 } from './rideshare';
 import { sendEmail } from './email';
 import { syncMemberAccess } from './auth/client';
+import { notifyChat } from './notify';
 import { type DunningState } from './dunning';
 import { useInvoiceDunning } from './invoiceSync';
 import { fetchWorkspace, pushWorkspace } from './workspaceSync';
@@ -500,12 +501,16 @@ export interface StoreApi {
     patch: Partial<
       Pick<
         User,
-        'name' | 'title' | 'department' | 'role' | 'status' | 'approvalMode' | 'managerId' | 'fullAccess' | 'superAdmin' | 'travelProfile'
+        'name' | 'title' | 'department' | 'role' | 'status' | 'approvalMode' | 'managerId' | 'fullAccess' | 'superAdmin' | 'travelProfile' | 'canSetDepartmentRules'
       >
     >
   ) => void;
   /** Set a user's home city (used to decide if they need a hotel for an event). */
   setHomeCity: (userId: string, city: string, lat?: number, lng?: number) => void;
+  /** Roster sync: set each person's managerId from their HR manager's email
+   *  (resolved against the workspace inside the update, so people invited in the
+   *  same sync are linked too). Returns nothing; unknown emails are skipped. */
+  setManagersByEmail: (links: { email: string; managerEmail: string }[]) => void;
   /** Merge a patch into the company's guided-setup config. */
   setCompanySetup: (patch: Partial<NonNullable<Company['setup']>>) => void;
   /** Mark guided setup complete (stamps completedAt/completedBy). */
@@ -1221,6 +1226,21 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       ...s,
       users: s.users.map((u) => (u.id === id ? { ...u, ...patch } : u)),
     }));
+  }, []);
+
+  const setManagersByEmail: StoreApi['setManagersByEmail'] = useCallback((links) => {
+    if (!links.length) return;
+    setState((s) => {
+      const idByEmail = new Map(s.users.map((u) => [u.email.trim().toLowerCase(), u.id]));
+      const mgrOf = new Map<string, string>();
+      for (const l of links) {
+        const uid = idByEmail.get(l.email.trim().toLowerCase());
+        const mid = idByEmail.get(l.managerEmail.trim().toLowerCase());
+        if (uid && mid && uid !== mid) mgrOf.set(uid, mid);
+      }
+      if (!mgrOf.size) return s;
+      return { ...s, users: s.users.map((u) => (mgrOf.has(u.id) && u.managerId !== mgrOf.get(u.id) ? { ...u, managerId: mgrOf.get(u.id) } : u)) };
+    });
   }, []);
 
   const setHomeCity: StoreApi['setHomeCity'] = useCallback((userId, city, lat, lng) => {
@@ -1941,6 +1961,24 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const cancelTrip: StoreApi['cancelTrip'] = useCallback((id, details) => {
+    {
+      const bk = stateRef.current.bookings.find((b) => b.id === id);
+      const trav = bk ? stateRef.current.users.find((u) => u.id === bk.travelerId) : undefined;
+      if (bk && bk.status !== 'cancelled')
+        notifyChat(
+          stateRef.current.company.id,
+          {
+            kind: 'booking_cancelled',
+            traveler: bk.guestName || trav?.name,
+            title: bk.title,
+            dates: dateRange(bk.startDate, bk.endDate),
+            amount: details.refundAmount,
+            note: details.reason,
+            href: '/app/bookings',
+          },
+          `${id}:cancelled`
+        );
+    }
     setState((s) => ({
       ...s,
       bookings: s.bookings.map((b) =>
@@ -2051,6 +2089,18 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         };
         // Email the traveler the combined confirmation (no-op without a key).
         const trav = s.users.find((u) => u.id === plan.travelerId);
+        notifyChat(
+          s.company.id,
+          {
+            kind: 'booking_confirmed',
+            traveler: trav?.name,
+            title: `Trip to ${plan.destination}`,
+            dates: dateRange(plan.startDate, plan.endDate),
+            amount: legs.reduce((sum, l) => sum + l.opt.price, 0),
+            href: '/app/bookings',
+          },
+          `${plan.id}:booked`
+        );
         if (trav?.email) {
           const total = legs.reduce((sum, l) => sum + l.opt.price, 0);
           sendEmail('confirmation', trav.email, {
@@ -2123,6 +2173,17 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           ),
         }));
         const trav = s0.users.find((u) => u.id === plan.travelerId);
+        notifyChat(
+          s0.company.id,
+          {
+            kind: 'approval_decided',
+            approved: true,
+            traveler: trav?.name,
+            title: `Trip to ${plan.destination}`,
+            note: `The ${blocked.key} needs a quick re-confirm: ${msg}`,
+          },
+          `${plan.id}:reconfirm`
+        );
         if (trav?.email)
           sendEmail('approvalDecided', trav.email, {
             travelerName: trav.name,
@@ -2178,6 +2239,18 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         tripPlans: (s.tripPlans ?? []).map((p) => (p.id === id ? updatedPlan : p)),
       }));
       const trav = s0.users.find((u) => u.id === plan.travelerId);
+      notifyChat(
+        s0.company.id,
+        {
+          kind: 'booking_confirmed',
+          traveler: trav?.name,
+          title: `Trip to ${plan.destination}`,
+          dates: dateRange(plan.startDate, plan.endDate),
+          amount: legs.reduce((sum, l) => sum + l.item.opt.price, 0),
+          href: '/app/bookings',
+        },
+        `${plan.id}:booked`
+      );
       if (trav?.email) {
         const total = legs.reduce((sum, l) => sum + l.item.opt.price, 0);
         sendEmail('confirmation', trav.email, {
@@ -2200,6 +2273,19 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     // Tell the traveler right away (email) — the offer also shows in-app.
     const cur = stateRef.current.bookings.find((b) => b.id === id);
     const trav = cur ? stateRef.current.users.find((u) => u.id === cur.travelerId) : undefined;
+    if (cur) {
+      const oldPrice = data.oldPrice ?? cur.price;
+      const priceMoved = data.newPrice != null && Math.abs(data.newPrice - oldPrice) > 0.005;
+      notifyChat(stateRef.current.company.id, {
+        kind: priceMoved ? 'price_change' : 'booking_changed',
+        traveler: cur.guestName || trav?.name,
+        title: cur.title,
+        amount: data.newPrice,
+        oldAmount: priceMoved ? oldPrice : undefined,
+        note: data.note,
+        href: `/app/trips`,
+      });
+    }
     if (cur && trav?.email) {
       sendEmail('changeProposed', trav.email, {
         travelerName: trav.name.split(' ')[0],
@@ -2329,6 +2415,21 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       const res = await approveBookingLive(id, undefined, true);
       const booked = res.status === 'booked' || res.status === 'live_off';
       const updated = stateRef.current.bookings.find((b) => b.id === id) ?? { ...bk, ...patch };
+      if (booked) {
+        notifyChat(
+          stateRef.current.company.id,
+          {
+            kind: 'booking_changed',
+            traveler: updated.guestName || trav?.name,
+            title: updated.title,
+            dates: dateRange(updated.startDate, updated.endDate),
+            amount: res.status === 'booked' ? res.amount || updated.price : updated.price,
+            note: 'Traveler accepted the proposed change.',
+            href: '/app/bookings',
+          },
+          `${id}:change-accepted`
+        );
+      }
       if (trav?.email && booked) {
         sendEmail('confirmation', trav.email, {
           travelerName: updated.guestName || trav.name,
@@ -2544,6 +2645,16 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const reviewExpense: StoreApi['reviewExpense'] = useCallback(
     (id, status, note) => {
       const now = new Date().toISOString();
+      {
+        const ex = stateRef.current.expenses.find((e) => e.id === id);
+        const emp = ex ? stateRef.current.users.find((u) => u.id === ex.userId) : undefined;
+        if (ex && ex.status !== status)
+          notifyChat(
+            stateRef.current.company.id,
+            { kind: 'expense_status', status, traveler: emp?.name, title: ex.merchant, amount: ex.amount, note, href: '/app/expenses' },
+            `${id}:${status}`
+          );
+      }
       setState((s) => ({
         ...s,
         expenses: s.expenses.map((e) =>
@@ -2765,6 +2876,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     evaluatePolicies,
     inviteUser,
     updateUser,
+    setManagersByEmail,
     setHomeCity,
     setCompanySetup,
     completeSetup,

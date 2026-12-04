@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { getConnection } from '@/lib/integrations/tokenStore.server';
 import { postJournalEntry } from '@/lib/integrations/netsuite.server';
+import { postOnce } from '@/lib/integrations/syncLedger.server';
 import { authorizeCompany } from '@/lib/auth/tenant.server';
 
 export const runtime = 'nodejs';
@@ -47,15 +48,29 @@ export async function POST(req: Request) {
       continue;
     }
     try {
-      const r = await postJournalEntry(companyId, {
-        expenseId: e.id,
-        expenseAccountId,
-        paymentAccountId: conn.paymentAccountId,
-        amount: Number(e.amount) || 0,
-        txnDate: e.date,
-        merchant: e.merchant || 'Expense',
-        description: e.note,
-      });
+      // Ledger claim + lock; the key doubles as the entry's NetSuite External
+      // ID (upsert), so a repeat can only ever update the same entry.
+      const once = await postOnce(companyId, 'netsuite', e.id, (externalId) =>
+        postJournalEntry(companyId, {
+          expenseId: e.id,
+          expenseAccountId,
+          paymentAccountId: conn.paymentAccountId!,
+          amount: Number(e.amount) || 0,
+          txnDate: e.date,
+          merchant: e.merchant || 'Expense',
+          description: e.note,
+          externalId,
+        })
+      );
+      if (once.status === 'busy') {
+        results.push({ id: e.id, ok: false, error: 'Already being posted from another session — will retry.' });
+        continue;
+      }
+      if (once.status === 'already_posted') {
+        results.push({ id: e.id, ok: true, extId: once.extId, verified: true });
+        continue;
+      }
+      const r = once.result;
       if (r.ok) results.push({ id: e.id, ok: true, extId: r.id, verified: true });
       else results.push({ id: e.id, ok: false, error: r.error });
     } catch (err) {

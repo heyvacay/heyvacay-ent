@@ -29,6 +29,8 @@ import { splitName, buildPrebookPayload, type LiveGuest } from '@/lib/liveBookin
 import { ConfettiAnimation } from '@/components/app/ConfettiAnimation';
 import { HvLoader } from '@/components/HvLoader';
 import { sendEmail } from '@/lib/email';
+import { notifyChat } from '@/lib/notify';
+import { resolveApprovers } from '@/lib/approvers';
 import { money, num, dateRange } from '@/lib/format';
 import { Check, Shield, Gift, MapPin, Building, Sparkles, Wallet, Lock } from '@/components/icons';
 
@@ -290,7 +292,9 @@ export default function HotelDetail({ hid }: { hid: string }) {
 
     // Notify by email (no-ops without a provider key; real send when set).
     const trav = state.users.find((u) => u.id === travelerId);
-    const manager = state.users.find((u) => u.role === 'admin');
+    // The traveler's actual approver: reporting line → department head →
+    // department admins → company admins (only when nobody else can approve).
+    const { approvers } = resolveApprovers(state.users, travelerId, state.company.setup?.departmentHeads);
     const emailData = {
       travelerName: guestName?.trim() || trav?.name || 'there',
       title: name,
@@ -302,14 +306,33 @@ export default function HotelDetail({ hid }: { hid: string }) {
       inPolicy: flags.length === 0,
     };
     if (needsApproval) {
-      if (manager?.email)
-        sendEmail('approvalPending', manager.email, {
+      for (const approver of approvers) {
+        if (!approver.email) continue;
+        sendEmail('approvalPending', approver.email, {
           ...emailData,
-          manager: manager.name,
+          manager: approver.name,
           note: bookNote.trim() || undefined,
         });
-    } else if (trav?.email) {
-      sendEmail('confirmation', trav.email, emailData);
+      }
+      notifyChat(state.company.id, {
+        kind: 'approval_requested',
+        traveler: emailData.travelerName,
+        title: name,
+        dates: emailData.dates,
+        amount: price,
+        approvers: approvers.map((a) => ({ name: a.name, email: a.email })),
+        href: '/app/approvals',
+      });
+    } else {
+      if (trav?.email) sendEmail('confirmation', trav.email, emailData);
+      notifyChat(state.company.id, {
+        kind: 'booking_confirmed',
+        traveler: emailData.travelerName,
+        title: name,
+        dates: emailData.dates,
+        amount: price,
+        href: '/app/bookings',
+      });
     }
   };
 

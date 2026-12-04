@@ -15,13 +15,15 @@ import 'server-only';
  */
 
 import { createHmac, timingSafeEqual } from 'crypto';
-import { QUICKBOOKS, OAUTH_STATE_SECRET } from '@/lib/config.server';
+import { QUICKBOOKS } from '@/lib/config.server';
+import { oauthStateSecret } from './oauthState.server';
 import {
   getConnection,
   putConnection,
   patchConnection,
   type IntegrationConnection,
 } from './tokenStore.server';
+import { compactKey } from './ledgerCore';
 
 const PROVIDER = 'quickbooks' as const;
 /** Refresh the access token when it's within this window of expiring. */
@@ -39,7 +41,7 @@ export function signState(companyId: string): string {
   const payload = b64url(
     JSON.stringify({ c: companyId, t: Date.now(), n: Math.random().toString(36).slice(2) })
   );
-  const sig = createHmac('sha256', OAUTH_STATE_SECRET).update(payload).digest('base64url');
+  const sig = createHmac('sha256', oauthStateSecret()).update(payload).digest('base64url');
   return `${payload}.${sig}`;
 }
 
@@ -48,7 +50,7 @@ export function verifyState(state: string): string | null {
   try {
     const [payload, sig] = String(state).split('.');
     if (!payload || !sig) return null;
-    const expected = createHmac('sha256', OAUTH_STATE_SECRET)
+    const expected = createHmac('sha256', oauthStateSecret())
       .update(payload)
       .digest('base64url');
     const a = Buffer.from(sig);
@@ -291,6 +293,9 @@ export interface CreatePurchaseInput {
   /** "CreditCard" (company card) or "Cash" (personal / reimbursable). */
   paymentType?: 'CreditCard' | 'Cash';
   vendorId?: string;
+  /** Stable idempotency key (hv-<companyId>-<expenseId>) — sent as QuickBooks'
+   *  `requestid` so a retried create returns the original instead of duplicating. */
+  idempotencyKey?: string;
 }
 
 export interface CreatePurchaseResult {
@@ -381,7 +386,9 @@ export async function createPurchase(
   if (input.vendorId) {
     body.EntityRef = { value: input.vendorId, type: 'Vendor' };
   }
-  const data = (await qboFetch(accessToken, realmId, 'purchase', {
+  // QuickBooks dedupes creates that carry the same requestid (≤ 50 chars).
+  const reqId = input.idempotencyKey ? compactKey(input.idempotencyKey, 50) : '';
+  const data = (await qboFetch(accessToken, realmId, reqId ? `purchase?requestid=${encodeURIComponent(reqId)}` : 'purchase', {
     method: 'POST',
     body: JSON.stringify(body),
   })) as {

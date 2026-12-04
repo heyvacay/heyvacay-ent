@@ -11,7 +11,8 @@
     "type-check": "tsc --noEmit",
     "test:reporting": "tsc -p tests/tsconfig.json && node --test .test-build/tests/reporting.test.js",
     "test:security": "tsc -p tests/tsconfig.security.json && node --test .test-build/tests/proofFile.test.js",
-    "test": "npm run test:reporting && npm run test:security"
+    "test:integrations": "tsc -p tests/tsconfig.json && node --test .test-build/tests/integrations.test.js",
+    "test": "npm run test:reporting && npm run test:security && npm run test:integrations"
   },
   "dependencies": {
     "@aws-sdk/client-dynamodb": "^3.705.0",

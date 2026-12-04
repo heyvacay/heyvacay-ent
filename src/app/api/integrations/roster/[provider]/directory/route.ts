@@ -15,8 +15,10 @@ export async function GET(req: Request, ctx: { params: Promise<{ provider: strin
   }
   if (!companyId) return NextResponse.json({ error: 'companyId is required.' }, { status: 400 });
   try {
-    const people = await rosterDirectory(provider, companyId);
-    return NextResponse.json({ count: people.length, people });
+    // people[] carry managerEmail/managerId/title; departments[] carry the head
+    // (provider-stated or derived from reporting lines).
+    const { people, departments, truncated } = await rosterDirectory(provider, companyId);
+    return NextResponse.json({ count: people.length, people, departments, truncated: !!truncated });
   } catch (err) {
     return NextResponse.json({ error: (err as Error).message }, { status: 502 });
   }

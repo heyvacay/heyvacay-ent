@@ -111,7 +111,7 @@ to exactly these three tables (see `heyvacay-iac/ent.tf`).
 |---|---|---|---|
 | `stage-heyvacay-ent-workspace` | **composite**: `pk` = companyId (S), `sk` = `"<type>#<id>"` (S) | The entire per-company app state, one row per entity | `WORKSPACE_DDB_TABLE` |
 | `stage-heyvacay-ent-identities` | `pk` = lowercased email (S) | Accounts: scrypt password hash + HMAC-hashed verify/reset tokens | `IDENTITIES_DDB_TABLE` |
-| `stage-heyvacay-ent-integrations` | `pk` = `"<companyId>#<provider>"` (S) | Per-company integration connections (OAuth tokens, API keys, webhooks, mappings) | `INTEGRATIONS_DDB_TABLE` |
+| `stage-heyvacay-ent-integrations` | `pk` = `"<companyId>#<provider>"` (S) | Per-company integration connections (OAuth tokens, API keys, webhooks, mappings — secrets AES-256-GCM sealed in a `secrets` attribute); also accounting-sync idempotency rows `"<companyId>#ledger#<provider>#<expenseId>"` and chat-notification dedupe rows `"<companyId>#notify#<key>"` (with a `ttl` attribute — enable DynamoDB TTL on `ttl` to expire them) | `INTEGRATIONS_DDB_TABLE` |
 
 Each `*_DDB_TABLE` env var is wired onto the ECS task **by terraform**. If the
 var is unset, `config.server.ts` falls back to the literal default name (e.g.
@@ -313,6 +313,8 @@ To add a secret you add a **JSON key** to that one secret and uncomment its
 | `WORKSPACE_DDB_TABLE` / `IDENTITIES_DDB_TABLE` / `INTEGRATIONS_DDB_TABLE` | The three tables (§4.2). |
 | `AWS_REGION` | `us-west-2`. |
 | `AUTH_SESSION_SECRET` | Session HMAC key (falls back to service token). |
+| `INTEGRATION_TOKEN_KEY` | 32-byte base64/hex AES-256-GCM key for integration credentials at rest (`openssl rand -base64 32`). Unset → loud warning + key derived from `AUTH_SESSION_SECRET` / `ENT_BACKEND_SERVICE_TOKEN` (production with neither: random per-process key, tokens need reconnecting after a restart). |
+| `QUICKBOOKS_STATE_SECRET` / `OAUTH_STATE_SECRET` | Optional HMAC key for OAuth `state`. Unset → derived from `AUTH_SESSION_SECRET` / `ENT_BACKEND_SERVICE_TOKEN`; production with neither → loud error + random per-process key (no repo-visible fallback). |
 | `API_BASE_URL` / `ENT_BACKEND_SERVICE_TOKEN` | Live booking channel (§7). |
 | `STRIPE_SECRET_KEY` / `NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY` | Payments + company card. **Live.** |
 | `VERYFI_CLIENT_ID` / `VERYFI_USERNAME` / `VERYFI_API_KEY` | Receipt OCR. **Live.** |

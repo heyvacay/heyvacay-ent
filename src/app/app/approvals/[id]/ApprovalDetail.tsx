@@ -20,6 +20,7 @@ import {
 } from '@/components/app/ui';
 import { money, num, dateRange } from '@/lib/format';
 import { sendEmail } from '@/lib/email';
+import { notifyChat } from '@/lib/notify';
 import { BookingChat } from '@/components/app/BookingChat';
 import { CustomFieldsSummary } from '@/components/app/CheckoutFields';
 import { getHotelDetail, type HotelDetailData } from '@/lib/search';
@@ -209,6 +210,11 @@ export default function ApprovalDetail({ id }: { id: string }) {
           note: reason,
         });
       }
+      notifyChat(
+        state.company.id,
+        { kind: 'approval_decided', approved: false, traveler: travelerName ?? traveler?.name, title: b.title, note: reason },
+        `${b.id}:declined`
+      );
       return;
     }
 

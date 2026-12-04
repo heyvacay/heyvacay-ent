@@ -1,13 +1,13 @@
 'use client';
 
-import { departmentsFrom } from './DepartmentSync';
+import { DepartmentHeadGrant, useDirectoryImport, type DirectoryResponse } from './DepartmentSync';
 import { useCallback, useEffect, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { useStore } from '@/lib/store';
 import { Badge, Button, Card, Input } from '@/components/app/ui';
 import { Check, Lock, Users } from '@/components/icons';
 import { SetupGuide } from '@/components/app/SetupGuide';
-import type { Integration } from '@/lib/types';
+import type { DepartmentHeadRef, Integration } from '@/lib/types';
 
 interface Field {
   key: string;
@@ -31,7 +31,9 @@ interface StatusResp {
  * then imports the live directory into the workspace as people (deduped by email).
  */
 export function RosterImportPanel({ integration }: { integration: Integration }) {
-  const { state, setIntegrationStatus, inviteUser, setCompanySetup } = useStore();
+  const { state, setIntegrationStatus, setCompanySetup } = useStore();
+  const applyImport = useDirectoryImport();
+  const [importedHeads, setImportedHeads] = useState<Record<string, DepartmentHeadRef> | null>(null);
   const companyId = state.company.id;
   const params = useSearchParams();
   const api = `/api/integrations/roster/${integration.id}`;
@@ -41,7 +43,7 @@ export function RosterImportPanel({ integration }: { integration: Integration })
   const [creds, setCreds] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const [banner, setBanner] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
-  const [importResult, setImportResult] = useState<{ added: number; skipped: number } | null>(null);
+  const [importResult, setImportResult] = useState<{ added: number; skipped: number; linked: number; heads: number } | null>(null);
 
   const loadStatus = useCallback(async () => {
     try {
@@ -104,34 +106,17 @@ export function RosterImportPanel({ integration }: { integration: Integration })
         setBanner({ kind: 'err', text: data?.error || 'Could not read the directory.' });
         return;
       }
-      // Departments in the HR system become company departments (budgets, rules).
-      const curDepts = state.company.setup?.departments ?? [];
-      const newDepts = departmentsFrom(data.people || []).filter(
-        (d) => !curDepts.some((x) => x.toLowerCase() === d.toLowerCase())
-      );
-      if (newDepts.length) setCompanySetup({ departments: [...curDepts, ...newDepts] });
-      const existing = new Set(state.users.map((u) => u.email.toLowerCase()));
-      let added = 0;
-      let skipped = 0;
-      for (const p of data.people || []) {
-        if (existing.has(p.email)) {
-          skipped++;
-          continue;
-        }
-        inviteUser({
-          name: p.name,
-          firstName: p.firstName || undefined,
-          lastName: p.lastName || undefined,
-          email: p.email,
-          department: p.department || 'Unassigned',
-          title: p.title || '',
-          role: 'employee',
-        });
-        existing.add(p.email);
-        added++;
-      }
-      setImportResult({ added, skipped });
-      setBanner({ kind: 'ok', text: `Imported ${added} new ${added === 1 ? 'person' : 'people'}${skipped ? `, ${skipped} already present` : ''}.` });
+      // People → users (deduped by email), HR managers → managerId, departments
+      // + their heads → company setup (an admin-set head is never replaced).
+      const { added, skipped, linked, heads } = applyImport(data as DirectoryResponse);
+      setImportedHeads(heads);
+      setImportResult({ added, skipped, linked, heads: Object.keys(heads).length });
+      setBanner({
+        kind: 'ok',
+        text: `Imported ${added} new ${added === 1 ? 'person' : 'people'}${skipped ? `, ${skipped} already present` : ''}${
+          data.truncated ? ' (stopped at the 10,000-person limit)' : ''
+        }.`,
+      });
     } finally {
       setBusy(false);
     }
@@ -282,9 +267,22 @@ export function RosterImportPanel({ integration }: { integration: Integration })
               </Button>
             </div>
             {importResult && (
-              <div className="mt-4 flex gap-3 text-sm">
+              <div className="mt-4 flex flex-wrap gap-3 text-sm">
                 <Badge color="green">{importResult.added} added</Badge>
                 <Badge color="slate">{importResult.skipped} already present</Badge>
+                {importResult.linked > 0 && <Badge color="brand">{importResult.linked} reporting lines</Badge>}
+                {importResult.heads > 0 && <Badge color="brand">{importResult.heads} department heads</Badge>}
+              </div>
+            )}
+            {importedHeads && Object.keys(importedHeads).length > 0 && (
+              <div className="mt-4">
+                <DepartmentHeadGrant
+                  heads={importedHeads}
+                  onLinked={(next) => {
+                    setImportedHeads(next);
+                    setCompanySetup({ departmentHeads: { ...(state.company.setup?.departmentHeads ?? {}), ...next } });
+                  }}
+                />
               </div>
             )}
             <p className="mt-3 text-xs text-slate-400">{state.users.length} people currently in your workspace.</p>

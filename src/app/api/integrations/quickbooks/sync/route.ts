@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { getConnection } from '@/lib/integrations/tokenStore.server';
 import { createPurchase } from '@/lib/integrations/quickbooks.server';
+import { postOnce } from '@/lib/integrations/syncLedger.server';
 import { authorizeCompany } from '@/lib/auth/tenant.server';
 
 export const runtime = 'nodejs';
@@ -83,16 +84,30 @@ export async function POST(req: Request) {
       continue;
     }
     try {
-      const r = await createPurchase(companyId, {
-        expenseId: e.id,
-        expenseAccountId,
-        paymentAccountId: conn.paymentAccountId,
-        amount: Number(e.amount) || 0,
-        txnDate: e.date,
-        merchant: e.merchant || 'Expense',
-        description: e.note,
-        paymentType: e.paidWith === 'personal' ? 'Cash' : 'CreditCard',
-      });
+      // Ledger claim + lock: skip when already posted, back off when another
+      // tab is posting it right now; the key also goes to QBO as `requestid`.
+      const once = await postOnce(companyId, 'quickbooks', e.id, (idempotencyKey) =>
+        createPurchase(companyId, {
+          expenseId: e.id,
+          expenseAccountId,
+          paymentAccountId: conn.paymentAccountId!,
+          amount: Number(e.amount) || 0,
+          txnDate: e.date,
+          merchant: e.merchant || 'Expense',
+          description: e.note,
+          paymentType: e.paidWith === 'personal' ? 'Cash' : 'CreditCard',
+          idempotencyKey,
+        })
+      );
+      if (once.status === 'busy') {
+        results.push({ id: e.id, ok: false, error: 'Already being posted from another session — will retry.' });
+        continue;
+      }
+      if (once.status === 'already_posted') {
+        results.push({ id: e.id, ok: true, qboId: once.extId, viewUrl: once.viewUrl, verified: true, duplicate: true });
+        continue;
+      }
+      const r = once.result;
       results.push({
         id: e.id,
         ok: true,
