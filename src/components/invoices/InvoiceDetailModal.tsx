@@ -5,7 +5,7 @@ import { Button, cn } from '@/components/app/ui';
 import { Receipt } from '@/components/icons';
 import { money2, shortDate } from '@/lib/format';
 import { downloadInvoicePdf } from '@/lib/invoicePdf';
-import { invoiceCoverage, type InvoiceView, type PaymentReport } from '@/lib/sharedInvoices';
+import { invoiceCoverage, lateFeeCountLabel, lateFeeRuleText, type InvoiceView, type PaymentReport } from '@/lib/sharedInvoices';
 import {
   ActivityTimeline,
   BalanceSummary,
@@ -150,7 +150,10 @@ export function InvoiceDetailModal({
                 {view.daysOverdue} day{view.daysOverdue === 1 ? '' : 's'} overdue
               </p>
               <p className="text-xs">
-                Late fee so far {money2(view.lateFee)} (3% per week). Was due {shortDate(inv.due)}.
+                {view.lateFee > 0
+                  ? `Late fee so far ${money2(view.lateFee)} (${lateFeeCountLabel(view)}).`
+                  : `${lateFeeRuleText(view.terms)}.`}{' '}
+                Was due {shortDate(inv.due)}.
               </p>
             </div>
           )}

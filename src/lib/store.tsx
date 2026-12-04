@@ -19,6 +19,7 @@ import type {
   KycStatus,
   Booking,
   BookingApprovalMode,
+  Budget,
   BudgetScope,
   CheckoutField,
   GuestBookingMode,
@@ -46,6 +47,7 @@ import type {
 import {
   DEFAULT_EXPENSE_SETTINGS,
   decideAutoApproval,
+  fxAutoApprovalBlock,
   findPreApprovalMatch,
   getExpenseSettings,
   preApprovalRef,
@@ -66,6 +68,9 @@ import { type DunningState } from './dunning';
 import { useInvoiceDunning } from './invoiceSync';
 import { fetchWorkspace, pushWorkspace } from './workspaceSync';
 import { belongsTo, isDemoCompany, stripDemoRecords } from './tenantGuard';
+import { companyTimeZone } from './dates';
+import { bookingSpendDay, budgetPeriodFor, budgetWindow, spendForPeriod } from './budgetPeriod';
+import { sendGuardEmails } from './budgetAlertClaim';
 import {
   approveRecommendation,
   autoPolicyOf,
@@ -473,7 +478,15 @@ export interface StoreApi {
   setActiveUser: (id: string) => void;
 
   userById: (id: string) => User | undefined;
-  spentForScope: (scope: BudgetScope, refId: string | null) => number;
+  /** Committed booking spend for a scope in its budget's CURRENT period (the
+   *  scope's own budget period, else the calendar year), by booking date in
+   *  the company's time zone. See src/lib/budgetPeriod.ts. */
+  spentForScope: (
+    scope: BudgetScope,
+    refId: string | null,
+    opts?: { period?: Budget['period']; now?: Date | number }
+  ) => number;
+  /** Company-wide spend / savings in the company budget's current period. */
   companySpend: number;
   companySavings: number;
   /** Invoiced-billing collections state — drives late fees and the hard
@@ -990,35 +1003,32 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     [state.users]
   );
 
-  const spentForScope = useCallback(
-    (scope: BudgetScope, refId: string | null) => {
-      return state.bookings
-        .filter((b) => b.status !== 'cancelled')
-        .filter((b) => {
-          if (scope === 'company') return true;
-          if (scope === 'department') return b.department === refId;
-          return b.travelerId === refId;
-        })
-        .reduce((sum, b) => sum + b.price, 0);
+  // Budgets measure spend inside their own period (month / quarter / year) by
+  // booking date in the company's time zone — never all-time.
+  const companyTz = companyTimeZone(state.company);
+  const spentForScope: StoreApi['spentForScope'] = useCallback(
+    (scope, refId, opts) => {
+      const period = opts?.period ?? budgetPeriodFor(state.budgets, scope, refId);
+      return spendForPeriod(state.bookings, scope, refId, period, opts?.now ?? Date.now(), companyTz);
     },
-    [state.bookings]
+    [state.bookings, state.budgets, companyTz]
   );
 
-  const companySpend = useMemo(
-    () =>
-      state.bookings
-        .filter((b) => b.status !== 'cancelled')
-        .reduce((s, b) => s + b.price, 0),
-    [state.bookings]
-  );
-
-  const companySavings = useMemo(
-    () =>
-      state.bookings
-        .filter((b) => b.status !== 'cancelled')
-        .reduce((s, b) => s + b.savings, 0),
-    [state.bookings]
-  );
+  const companyWindow = budgetWindow(budgetPeriodFor(state.budgets, 'company', null), Date.now(), companyTz);
+  const companyWindowKey = `${companyWindow.start}|${companyWindow.end}`;
+  const { companySpend, companySavings } = useMemo(() => {
+    const [start, end] = companyWindowKey.split('|');
+    let spend = 0;
+    let savings = 0;
+    for (const b of state.bookings) {
+      if (b.status === 'cancelled') continue;
+      const d = bookingSpendDay(b, companyTz);
+      if (!d || d < start || d >= end) continue;
+      spend += b.price || 0;
+      savings += b.savings || 0;
+    }
+    return { companySpend: spend, companySavings: savings };
+  }, [state.bookings, companyWindowKey, companyTz]);
 
   // Collections state for invoiced (Net 30) companies. Only meaningful once
   // hydrated; 'ok' before.
@@ -2596,6 +2606,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             (e) =>
               e.status === 'submitted' &&
               reconcile(e).ok &&
+              !fxAutoApprovalBlock(e) &&
               findPreApprovalMatch(e, [decided], settings)?.id === decided.id
           );
           if (waiting) {
@@ -2691,14 +2702,13 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   }, []);
 
   // ---- Auto policies + budget alerts (engine in ./autoPolicy) ----
-  const spentRef = useRef(spentForScope);
-  spentRef.current = spentForScope;
   const runBudgetGuard: StoreApi['runBudgetGuard'] = useCallback(() => {
     // Called from a timer after render, so the ref holds the committed state.
-    const res = runGuard(stateRef.current, spentRef.current);
+    // Spend is computed per budget period inside runGuard (company time zone).
+    const res = runGuard(stateRef.current);
     if (!res.changed) return;
     setState(res.state);
-    sendAll(res.emails);
+    void sendGuardEmails(stateRef.current.company.id, res.emails);
   }, []);
   const setAutoPolicyMode: StoreApi['setAutoPolicyMode'] = useCallback((mode) => {
     setState((s) => setAutoMode(s, mode));

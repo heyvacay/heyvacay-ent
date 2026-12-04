@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useStore } from '@/lib/store';
 import { useCompanyInvoices } from '@/lib/invoiceSync';
-import { viewInvoice } from '@/lib/sharedInvoices';
+import { lateFeeCountLabel, lateFeeSentence, viewInvoice } from '@/lib/sharedInvoices';
 import { Button } from '@/components/app/ui';
 import { money2, shortDate } from '@/lib/format';
 import { useEnterpriseInvoices } from './useEnterpriseInvoices';
@@ -42,6 +42,8 @@ export function InvoiceAlerts({ suppressed }: { suppressed?: boolean }) {
   const total = overdue.reduce((s, v) => s + Math.max(0, v.balance), 0);
   const fees = overdue.reduce((s, v) => s + v.lateFee, 0);
   const worst = overdue.reduce((m, v) => Math.max(m, v.weeksLate), 0);
+  // Late fees follow the company's contract terms (attached by the server).
+  const feeLine = lateFeeSentence(overdue[0]?.terms ?? views[0]?.terms);
 
   const setupOpen =
     role === 'admin' && !!state.company.setup?.required && !state.company.setup?.completedAt;
@@ -121,7 +123,8 @@ export function InvoiceAlerts({ suppressed }: { suppressed?: boolean }) {
                 </span>
               </p>
               <p className="mt-0.5 text-xs text-slate-500">
-                Due {shortDate(v.inv.due)} · late fee {money2(v.lateFee)} ({v.weeksLate} wk × 3%)
+                Due {shortDate(v.inv.due)} ·{' '}
+                {v.lateFee > 0 ? `late fee ${money2(v.lateFee)} (${lateFeeCountLabel(v)})` : 'no late fee'}
                 {v.paid > 0 ? ` · ${money2(v.paid)} already received` : ''}
               </p>
             </div>
@@ -148,12 +151,12 @@ export function InvoiceAlerts({ suppressed }: { suppressed?: boolean }) {
       </ul>
       <p className="mt-4 text-sm text-slate-600">
         {!net30
-          ? 'A 3% late fee is added for each week past due.'
+          ? feeLine
           : worst >= 4
             ? 'New bookings are paused until the balance is cleared.'
             : worst >= 3
               ? 'Invoiced (ACH) bookings are disabled — travelers need a card until this is cleared.'
-              : 'A 3% late fee is added for each week past due. At 3 weeks invoiced bookings switch to card-only, and at 4 weeks new bookings pause.'}{' '}
+              : `${feeLine} At 3 weeks past due invoiced bookings switch to card-only, and at 4 weeks new bookings pause.`}{' '}
         Already sent it? Click <span className="font-semibold">I&apos;ve paid</span> and attach your
         confirmation — we&apos;ll stop the clock from the day you sent it.
       </p>

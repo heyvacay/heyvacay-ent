@@ -40,6 +40,7 @@ export function InvoiceComposer({
   billTo: defaultBillTo,
   existing,
   createdBy,
+  dueDays = 30,
   onClose,
   onCreated,
 }: {
@@ -48,6 +49,8 @@ export function InvoiceComposer({
   billTo: InvoiceBillTo;
   existing: SharedInvoice[];
   createdBy: string;
+  /** The company's Net N (default due date = issue date + N). */
+  dueDays?: number;
   onClose: () => void;
   onCreated: (inv: SharedInvoice) => void;
 }) {
@@ -55,7 +58,7 @@ export function InvoiceComposer({
   const [billName, setBillName] = useState(defaultBillTo.name || companyName);
   const [poNumber, setPoNumber] = useState('');
   const [issued, setIssued] = useState(today);
-  const [due, setDue] = useState(addDaysISO(today, 30));
+  const [due, setDue] = useState(addDaysISO(today, dueDays));
   const [notes, setNotes] = useState('');
   const [items, setItems] = useState<Draft[]>([newLine()]);
   const [pull, setPull] = useState('');

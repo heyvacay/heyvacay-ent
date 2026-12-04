@@ -2,7 +2,7 @@
   "name": "heyvacay-ent",
   "version": "0.1.0",
   "private": true,
-  "description": "HeyVacay Enterprise — corporate travel + expense program (ent.heyvacay.co)",
+  "description": "HeyVacay Enterprise \u2014 corporate travel + expense program (ent.heyvacay.co)",
   "scripts": {
     "dev": "next dev",
     "build": "next build",
@@ -10,7 +10,9 @@
     "lint": "next lint",
     "type-check": "tsc --noEmit",
     "test:reporting": "tsc -p tests/tsconfig.json && node --test .test-build/tests/reporting.test.js",
-    "test": "npm run test:reporting"
+    "test:budget": "tsc -p tests/tsconfig.json && node --test .test-build/tests/budgetPeriod.test.js",
+    "test:money": "tsc -p tests/tsconfig.json && node --test .test-build/tests/money.test.js",
+    "test": "tsc -p tests/tsconfig.json && node --test .test-build/tests/reporting.test.js .test-build/tests/budgetPeriod.test.js .test-build/tests/money.test.js"
   },
   "dependencies": {
     "@aws-sdk/client-dynamodb": "^3.705.0",

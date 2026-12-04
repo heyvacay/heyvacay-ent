@@ -3,16 +3,29 @@ import {
   loadCollection,
   loadCollectionItem,
   loadRecord,
+  loadWorkspace,
   putCollectionItem,
 } from '@/lib/workspaceStore.server';
 import {
   applyInvoiceOp,
+  buildPeriodInvoices,
+  DEFAULT_INVOICE_TERMS,
   InvoiceOpError,
+  normalizeTerms,
   type InvoiceActor,
   type InvoiceOp,
+  type InvoiceTerms,
   type SharedInvoice,
 } from '@/lib/sharedInvoices';
-import { buildDemoInvoices, DEMO_INVOICE_COMPANIES } from '@/lib/invoiceSeed';
+import { buildDemoInvoices, DEMO_INVOICE_COMPANIES, DEMO_INVOICE_TERMS } from '@/lib/invoiceSeed';
+import {
+  customerChangeViolation,
+  guardInvoiceOp,
+  sanitizeTerms,
+  storable,
+  type InvoiceCallerRole,
+} from '@/lib/invoiceGuard';
+import { companyTimeZone } from '@/lib/dates';
 import { authorizeCompany } from '@/lib/auth/tenant.server';
 import { getSession } from '@/lib/auth/session.server';
 
@@ -25,10 +38,18 @@ export const dynamic = 'force-dynamic';
  * proof-of-payment files live in a sibling partition (`<companyId>#invproof`,
  * `proof#<id>`) so polling the invoice list stays light.
  *
- *   GET  ?companyId=…              → { invoices }
- *   GET  ?companyIds=a,b,c         → { byCompany: { a: [...], … } }
+ *   GET  ?companyId=…              → { invoices, terms }
+ *   GET  ?companyIds=a,b,c         → { byCompany: { a: [...], … }, termsByCompany }
  *   GET  ?companyId=…&proofId=…    → { proof: { dataUrl } }
  *   POST { companyId, invoiceId, op, actor } → { invoice }
+ *   POST { companyId, action: 'set_terms', terms, actor } → { terms }   (HeyVacay staff only)
+ *
+ * Payment terms (Net N, late fee %, interval, grace days) are per company, set
+ * by HeyVacay staff from the signed contract, stored at `invoiceterms#root`,
+ * and attached to every invoice returned (`companyTerms`) so due dates and late
+ * fees are computed from them everywhere. Default: Net 30, no late fee.
+ *
+ * Field-level rules (what a customer may change) live in src/lib/invoiceGuard.ts.
  *
  * Writes are OPERATIONS applied to the latest stored record (never a blind
  * overwrite), so a customer reporting a payment and a rep confirming one can't
@@ -71,9 +92,45 @@ async function maybeSeed(companyId: string): Promise<void> {
   });
 }
 
+const TERMS_PREFIX = 'invoiceterms';
+
+/** The company's payment terms (staff-set), else the demo's, else the defaults. */
+async function termsFor(companyId: string): Promise<InvoiceTerms> {
+  const stored = await loadCollectionItem<InvoiceTerms>(companyId, TERMS_PREFIX, 'root').catch(() => null);
+  if (stored) return normalizeTerms(stored);
+  return DEMO_INVOICE_COMPANIES.has(companyId) ? { ...DEMO_INVOICE_TERMS } : { ...DEFAULT_INVOICE_TERMS };
+}
+
+const withTerms = (list: SharedInvoice[], terms: InvoiceTerms) =>
+  list.map((inv) => ({ ...inv, companyTerms: terms }));
+
 async function listFor(companyId: string, seed: boolean): Promise<SharedInvoice[]> {
   if (seed) await maybeSeed(companyId);
-  return loadCollection<SharedInvoice>(companyId, PREFIX);
+  const [list, terms] = await Promise.all([loadCollection<SharedInvoice>(companyId, PREFIX), termsFor(companyId)]);
+  return withTerms(list, terms);
+}
+
+/** The server's own version of a booking-period invoice, from stored bookings. */
+async function rebuildPeriodInvoice(
+  companyId: string,
+  invoiceId: string,
+  billTo: SharedInvoice['billTo'] | undefined,
+  terms: InvoiceTerms
+): Promise<SharedInvoice | null> {
+  const ws = await loadWorkspace(companyId).catch(() => null);
+  const st = ws?.state;
+  if (!st?.bookings?.length) return null;
+  const users = new Map((st.users ?? []).map((u) => [u.id, u.name]));
+  const all = buildPeriodInvoices({
+    companyId,
+    bookings: st.bookings,
+    userName: (id) => users.get(id) ?? 'Traveler',
+    billTo: { name: billTo?.name || st.company?.name || 'Customer' },
+    nowIso: new Date().toISOString(),
+    terms,
+    timeZone: companyTimeZone(st.company),
+  });
+  return all.find((i) => i.id === invoiceId) ?? null;
 }
 
 export async function GET(req: Request) {
@@ -104,12 +161,14 @@ export async function GET(req: Request) {
       const entries = await Promise.all(
         many.map(async (id) => [id, await listFor(id, seed).catch(() => [])] as const)
       );
-      return NextResponse.json({ byCompany: Object.fromEntries(entries) });
+      const terms = await Promise.all(many.map(async (id) => [id, await termsFor(id)] as const));
+      return NextResponse.json({ byCompany: Object.fromEntries(entries), termsByCompany: Object.fromEntries(terms) });
     }
     if (!companyId) {
       return NextResponse.json({ error: 'companyId is required.' }, { status: 400 });
     }
-    return NextResponse.json({ invoices: await listFor(companyId, seed) });
+    const [invoices, terms] = await Promise.all([listFor(companyId, seed), termsFor(companyId)]);
+    return NextResponse.json({ invoices, terms });
   } catch {
     return NextResponse.json({ invoices: [], byCompany: {} });
   }
@@ -119,7 +178,14 @@ const CUSTOMER_OPS = new Set<InvoiceOp['type']>(['report_payment']);
 const SYSTEM_OPS = new Set<InvoiceOp['type']>(['sync_period']);
 
 export async function POST(req: Request) {
-  let body: { companyId?: string; invoiceId?: string; op?: InvoiceOp; actor?: InvoiceActor };
+  let body: {
+    companyId?: string;
+    invoiceId?: string;
+    op?: InvoiceOp;
+    actor?: InvoiceActor;
+    action?: string;
+    terms?: Partial<InvoiceTerms>;
+  };
   try {
     body = await req.json();
   } catch {
@@ -134,6 +200,20 @@ export async function POST(req: Request) {
       body.actor?.side === 'customer' || body.actor?.side === 'system' ? body.actor.side : 'heyvacay',
     email: body.actor?.email ? String(body.actor.email).slice(0, 200) : undefined,
   };
+  // Payment terms — HeyVacay staff only (never a signed-in customer).
+  if (body.action === 'set_terms') {
+    if (!companyId) return NextResponse.json({ error: 'companyId is required.' }, { status: 400 });
+    const deniedT = await authorizeCompany(companyId);
+    if (deniedT) return deniedT;
+    const sessionT = await getSession();
+    if (sessionT || actor.side !== 'heyvacay') {
+      return NextResponse.json({ error: 'Only HeyVacay can change payment terms.' }, { status: 403 });
+    }
+    const terms = sanitizeTerms(body.terms, actor.name, new Date().toISOString());
+    await putCollectionItem(companyId, TERMS_PREFIX, 'root', terms);
+    return NextResponse.json({ terms });
+  }
+
   if (!companyId || !invoiceId || !op?.type) {
     return NextResponse.json({ error: 'companyId, invoiceId and op are required.' }, { status: 400 });
   }
@@ -145,6 +225,9 @@ export async function POST(req: Request) {
   if (session && actor.side === 'heyvacay') {
     return NextResponse.json({ error: 'Not allowed.' }, { status: 403 });
   }
+  // Field-level role: anything from a customer session (or claiming to be the
+  // customer) is a customer write; see src/lib/invoiceGuard.ts.
+  const role: InvoiceCallerRole = session || actor.side === 'customer' ? 'customer' : 'staff';
   if (actor.side === 'customer' && !CUSTOMER_OPS.has(op.type)) {
     return NextResponse.json({ error: 'Not allowed.' }, { status: 403 });
   }
@@ -155,9 +238,34 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: 'Invoice id mismatch.' }, { status: 400 });
   }
 
+  const terms = await termsFor(companyId);
+  // Booking (period) invoices are rebuilt from the bookings on file + terms,
+  // never taken from the browser (staff fall back to the sent copy only when
+  // the workspace has no bookings stored server-side, e.g. the demo).
+  const rebuilt =
+    op.type === 'sync_period'
+      ? await rebuildPeriodInvoice(companyId, invoiceId, op.invoice?.billTo, terms)
+      : null;
+  let current0: SharedInvoice | null = null;
+  try {
+    current0 = await loadCollectionItem<SharedInvoice>(companyId, PREFIX, invoiceId);
+  } catch {
+    current0 = null;
+  }
+  const guarded = guardInvoiceOp({ role, op, current: current0, actor, rebuilt });
+  if (!guarded.ok) return NextResponse.json({ error: guarded.error }, { status: guarded.status });
+  let safeOp: InvoiceOp = guarded.value;
+  if (role === 'staff' && safeOp.type === 'sync_period' && rebuilt) {
+    safeOp = { type: 'sync_period', invoice: { ...rebuilt, billTo: safeOp.invoice.billTo ?? rebuilt.billTo } };
+  }
+  if ((safeOp.type === 'create' || safeOp.type === 'sync_period') && safeOp.invoice) {
+    safeOp = { ...safeOp, invoice: storable(safeOp.invoice) };
+  }
+
   // Proof of payment: validate, store separately, keep only metadata on the invoice.
-  if (op.type === 'report_payment' && op.report?.proof) {
-    const p = op.report.proof;
+  if (safeOp.type === 'report_payment' && safeOp.report?.proof) {
+    const opR = safeOp;
+    const p = opR.report.proof!;
     const dataUrl = String(p.dataUrl || '');
     if (dataUrl) {
       if (!/^data:(image\/(png|jpe?g|webp|gif|svg\+xml)|application\/pdf)[;,]/i.test(dataUrl)) {
@@ -171,23 +279,26 @@ export async function POST(req: Request) {
       }
       const id = String(p.id || `proof_${Date.now().toString(36)}`);
       await putCollectionItem(proofPk(companyId), PROOF_PREFIX, id, { id, dataUrl });
-      op.report.proof = { id, name: String(p.name || 'proof').slice(0, 160), type: String(p.type || ''), size: Number(p.size) || 0 };
+      opR.report.proof = { id, name: String(p.name || 'proof').slice(0, 160), type: String(p.type || ''), size: Number(p.size) || 0 };
     }
   }
 
   try {
     const result = await withLock(companyId, async () => {
       const current = await loadCollectionItem<SharedInvoice>(companyId, PREFIX, invoiceId);
-      const next = applyInvoiceOp(current, op, actor, new Date().toISOString());
+      let next = applyInvoiceOp(current, safeOp, actor, new Date().toISOString());
       if (next) {
         // Never trust the client for identity fields.
-        next.id = invoiceId;
-        next.companyId = companyId;
+        next = storable({ ...next, id: invoiceId, companyId });
+        if (role === 'customer') {
+          const violation = customerChangeViolation({ op: safeOp, current, next, rebuilt });
+          if (violation) throw new InvoiceOpError(violation);
+        }
         await putCollectionItem(companyId, PREFIX, invoiceId, next);
       }
       return next ?? current;
     });
-    return NextResponse.json({ invoice: result });
+    return NextResponse.json({ invoice: result ? { ...result, companyTerms: terms } : result });
   } catch (err) {
     if (err instanceof InvoiceOpError) {
       return NextResponse.json({ error: err.message }, { status: 400 });

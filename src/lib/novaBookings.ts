@@ -12,6 +12,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import type { Booking, BookingStatus as EntBookingStatus } from './types';
+import { DEFAULT_TIME_ZONE, dayKey, daysBetweenKeys, todayKey } from './dates';
 
 export type BookingStatus =
   | 'pending_prebook'
@@ -80,6 +81,14 @@ export interface NovaBooking {
   /** Special request from the traveler (dietary, late check-in, etc.). */
   userRequest?: string;
   userRequestCompleted?: boolean;
+  /** Generated SAMPLE row (demo ledger) — never real revenue or commission.
+   *  Excluded from every total; shown only when sample data is switched on. */
+  sample?: boolean;
+}
+
+/** Real rows only — use for any revenue / commission total. */
+export function realBookings<T extends { sample?: boolean }>(rows: T[]): T[] {
+  return rows.filter((r) => !r.sample);
 }
 
 /* ---------------- status config (mirrors admin bookingStatusConfig) ---------------- */
@@ -132,12 +141,11 @@ export function currencySymbol(currency?: string): string {
  *  bookings (including live supplier orders) show up in the Nova console. */
 export function entBookingToNova(
   b: Booking,
-  ctx: { companyName: string; userName: string; userEmail: string }
+  ctx: { companyName: string; userName: string; userEmail: string; timeZone?: string }
 ): NovaBooking {
+  const tz = ctx.timeZone || DEFAULT_TIME_ZONE;
   const nights = (() => {
-    const a = new Date(`${b.startDate}T00:00:00`).getTime();
-    const z = new Date(`${b.endDate}T00:00:00`).getTime();
-    const n = Math.round((z - a) / 86400000);
+    const n = daysBetweenKeys(dayKey(b.startDate, tz), dayKey(b.endDate, tz));
     return Number.isFinite(n) && n > 0 ? n : 1;
   })();
   const statusMap: Record<EntBookingStatus, BookingStatus> = {
@@ -169,10 +177,12 @@ export function entBookingToNova(
     status: statusMap[b.status] ?? 'processing',
     cancelDeadline: b.cancelDeadline,
     cancellationComment: b.cancellationComment,
-    cancelledAt: b.cancelledAt,
+    // Calendar days in the company's zone (timestamps would render in the
+    // viewer's zone and mix with the date-only rows).
+    cancelledAt: b.cancelledAt ? dayKey(b.cancelledAt, tz) : undefined,
     refundStatus: b.refundStatus === 'processed' ? 'processed' : b.refundStatus ? 'pending' : undefined,
     refundAmount: b.refundAmount,
-    createdAt: b.createdAt,
+    createdAt: dayKey(b.createdAt, tz) || b.createdAt,
     ratehawkOrderId: b.supplierRef ?? '—',
     contactEmail: ctx.userEmail,
     contactPhone: '',
@@ -239,7 +249,8 @@ function pad(n: number) {
   return String(n).padStart(2, '0');
 }
 
-/** Build the full synthetic ledger (deterministic). */
+/** Build the full synthetic SAMPLE ledger (deterministic). Every row is
+ *  flagged `sample: true` — display only, never counted as revenue. */
 export function seedNovaBookings(): NovaBooking[] {
   const rnd = mulberry32(7);
   const pick = <T>(arr: T[]): T => arr[Math.floor(rnd() * arr.length)];
@@ -306,6 +317,7 @@ export function seedNovaBookings(): NovaBooking[] {
       contactPhone: `+1 555 ${pad(Math.floor(rnd() * 99))} ${1000 + i}`,
       userRequest: req,
       userRequestCompleted: req ? rnd() > 0.5 : undefined,
+      sample: true,
     });
   }
   // Newest first.
@@ -370,7 +382,7 @@ export function useNovaBookings() {
           status: 'cancelled',
           cancellationReason: reason,
           cancellationComment: comment,
-          cancelledAt: new Date().toISOString().slice(0, 10),
+          cancelledAt: todayKey(DEFAULT_TIME_ZONE),
           refundStatus: 'pending',
           refundAmount:
             refundAmount != null ? refundAmount : b ? Math.round(b.totalAmount * 0.9) : undefined,

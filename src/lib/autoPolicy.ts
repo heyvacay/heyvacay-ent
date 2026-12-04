@@ -39,6 +39,8 @@ import type {
   User,
 } from './types';
 import { money, pct, uid } from './format';
+import { DEFAULT_TIME_ZONE, companyTimeZone, periodElapsedShare } from './dates';
+import { budgetPeriodFor, budgetWindow, calendarPeriodOf, spendForPeriod } from './budgetPeriod';
 import type { TemplateName } from './emailTemplates';
 
 /* ------------------------------------------------------------------ */
@@ -104,28 +106,22 @@ export function autoPolicyOf(s: Pick<AppState, 'autoPolicy'>): AutoPolicyState {
 /* Periods + pacing                                                    */
 /* ------------------------------------------------------------------ */
 
-function periodBounds(period: Budget['period'], now: Date): [Date, Date] {
-  const y = now.getFullYear();
-  if (period === 'month') return [new Date(y, now.getMonth(), 1), new Date(y, now.getMonth() + 1, 1)];
-  if (period === 'quarter') {
-    const q = Math.floor(now.getMonth() / 3);
-    return [new Date(y, q * 3, 1), new Date(y, q * 3 + 3, 1)];
-  }
-  return [new Date(y, 0, 1), new Date(y + 1, 0, 1)];
+/** Spend for a scope in a budget period (see src/lib/budgetPeriod.ts). */
+export type SpentFor = (
+  scope: BudgetScope,
+  refId: string | null,
+  opts?: { period?: Budget['period']; now?: Date | number }
+) => number;
+
+/** Share of the budget period that has elapsed (0..1), in the company's zone. */
+export function periodElapsed(period: Budget['period'], now = new Date(), tz: string = DEFAULT_TIME_ZONE): number {
+  return periodElapsedShare(calendarPeriodOf(period), now, tz);
 }
 
-/** Share of the budget period that has elapsed (0..1). */
-export function periodElapsed(period: Budget['period'], now = new Date()): number {
-  const [a, b] = periodBounds(period, now);
-  return Math.min(1, Math.max(0, (now.getTime() - a.getTime()) / (b.getTime() - a.getTime())));
-}
-
-/** Stable key for the current budget period, e.g. "2026", "2026-Q4", "2026-11". */
-export function periodKey(period: Budget['period'], now = new Date()): string {
-  const y = now.getFullYear();
-  if (period === 'month') return `${y}-${String(now.getMonth() + 1).padStart(2, '0')}`;
-  if (period === 'quarter') return `${y}-Q${Math.floor(now.getMonth() / 3) + 1}`;
-  return String(y);
+/** Stable key for the current budget period, e.g. "2026", "2026-Q4", "2026-11"
+ *  — the calendar period in the COMPANY's time zone, so every device agrees. */
+export function periodKey(period: Budget['period'], now = new Date(), tz: string = DEFAULT_TIME_ZONE): string {
+  return budgetWindow(period, now, tz).key;
 }
 
 export interface Pace {
@@ -141,8 +137,14 @@ export interface Pace {
   ratio: number;
 }
 
-export function paceFor(spent: number, limit: number, period: Budget['period'], now = new Date()): Pace {
-  const elapsed = periodElapsed(period, now);
+export function paceFor(
+  spent: number,
+  limit: number,
+  period: Budget['period'],
+  now = new Date(),
+  tz: string = DEFAULT_TIME_ZONE
+): Pace {
+  const elapsed = periodElapsed(period, now, tz);
   const projected = Math.round(spent / Math.max(elapsed, MIN_ELAPSED));
   return {
     spent,
@@ -182,29 +184,39 @@ export interface BudgetAlert {
   tone: 'amber' | 'red';
   /** Every dedupe key this alert covers (a 100% alert also covers 80%). */
   keys: string[];
+  /** The budget period this alert is about ("2026", "2026-Q4", "2026-11"). */
+  periodKey: string;
+  /** Human label of that period ("2026", "Q4 2026", "November 2026"). */
+  periodLabel: string;
 }
 
-export function alertKey(b: Budget, kind: BudgetAlertKind, now = new Date()): string {
-  return `${b.id}:${periodKey(b.period, now)}:${kind}`;
+/** One key per budget, per period, per threshold — the dedupe unit for alerts. */
+export function alertKey(b: Budget, kind: BudgetAlertKind, now = new Date(), tz: string = DEFAULT_TIME_ZONE): string {
+  return `${b.id}:${periodKey(b.period, now, tz)}:${kind}`;
 }
 
-function alertCopy(b: Budget, kind: BudgetAlertKind, p: Pace): { title: string; message: string } {
+function alertCopy(
+  b: Budget,
+  kind: BudgetAlertKind,
+  p: Pace,
+  periodLabel: string
+): { title: string; message: string } {
   const who = b.scope === 'company' ? 'The company' : b.label;
   const per = periodWord(b.period);
   const paceLine = `At this pace it will reach ${money(p.projected)} by the end of the ${per}.`;
   if (kind === 'pct100')
     return {
       title: `${b.label} is over budget`,
-      message: `${who} has spent ${money(p.spent)} — ${pct(p.used)} of its ${money(p.limit)} budget.`,
+      message: `${who} has spent ${money(p.spent)} in ${periodLabel} — ${pct(p.used)} of its ${money(p.limit)} budget.`,
     };
   if (kind === 'pct80')
     return {
       title: `${b.label} has used ${pct(p.used)} of its budget`,
-      message: `${who} has spent ${money(p.spent)} of its ${money(p.limit)} budget with ${pct(p.elapsed)} of the ${per} gone. ${p.ratio > OFF_PACE ? paceLine : ''}`.trim(),
+      message: `${who} has spent ${money(p.spent)} of its ${money(p.limit)} ${periodLabel} budget with ${pct(p.elapsed)} of the ${per} gone. ${p.ratio > OFF_PACE ? paceLine : ''}`.trim(),
     };
   return {
     title: `${b.label} is pacing over budget`,
-    message: `${who} has spent ${money(p.spent)} with ${pct(p.elapsed)} of the ${per} gone — on pace for ${money(p.projected)}, ${pct(p.ratio - 1)} over its ${money(p.limit)} budget.`,
+    message: `${who} has spent ${money(p.spent)} with ${pct(p.elapsed)} of ${periodLabel} gone — on pace for ${money(p.projected)}, ${pct(p.ratio - 1)} over its ${money(p.limit)} budget.`,
   };
 }
 
@@ -215,25 +227,28 @@ function alertCopy(b: Budget, kind: BudgetAlertKind, p: Pace): { title: string; 
  */
 export function computeBudgetAlerts(
   budgets: Budget[],
-  spentFor: (scope: BudgetScope, refId: string | null) => number,
+  spentFor: SpentFor,
   sent: Record<string, string>,
-  now = new Date()
+  now = new Date(),
+  tz: string = DEFAULT_TIME_ZONE
 ): BudgetAlert[] {
   const out: BudgetAlert[] = [];
   for (const b of budgets) {
     if (b.scope === 'employee' || b.limit <= 0 || b.period === 'trip') continue;
-    const p = paceFor(spentFor(b.scope, b.refId), b.limit, b.period, now);
+    // Spend inside THIS budget's current period only (a new year starts at 0).
+    const win = budgetWindow(b.period, now, tz);
+    const p = paceFor(spentFor(b.scope, b.refId, { period: b.period, now }), b.limit, b.period, now, tz);
     const hit: Record<BudgetAlertKind, boolean> = {
       pct100: p.used >= 1,
       pct80: p.used >= 0.8,
       pace: p.elapsed >= MIN_ELAPSED && p.ratio > OFF_PACE && p.used < 1,
     };
     const order: BudgetAlertKind[] = ['pct100', 'pct80', 'pace'];
-    const kind = order.find((k) => hit[k] && !sent[alertKey(b, k, now)]);
+    const kind = order.find((k) => hit[k] && !sent[alertKey(b, k, now, tz)]);
     if (!kind) continue;
     // A more severe alert also covers the milder thresholds already reached.
     const covered = order.slice(order.indexOf(kind)).filter((k) => hit[k]);
-    const { title, message } = alertCopy(b, kind, p);
+    const { title, message } = alertCopy(b, kind, p, win.label);
     out.push({
       budget: b,
       kind,
@@ -241,7 +256,9 @@ export function computeBudgetAlerts(
       title,
       message,
       tone: kind === 'pct100' ? 'red' : 'amber',
-      keys: covered.map((k) => alertKey(b, k, now)),
+      keys: covered.map((k) => alertKey(b, k, now, tz)),
+      periodKey: win.key,
+      periodLabel: win.label,
     });
   }
   return out;
@@ -309,6 +326,8 @@ export interface EngineInput {
   log: AutoPolicyLogEntry[];
   dismissed: Record<string, string>;
   now: Date;
+  /** Company time zone for period math (defaults to DEFAULT_TIME_ZONE). */
+  tz?: string;
 }
 
 const floorTo = (n: number, s: number) => Math.floor(n / s) * s;
@@ -327,6 +346,7 @@ function suppressed(dismissed: Record<string, string>, key: string, now: Date): 
  */
 export function proposeAutoChanges(input: EngineInput): AutoPolicyChange[] {
   const { budgets, spentForDept, policies, rules, deptModes, companyMode, log, dismissed, now } = input;
+  const tz = input.tz ?? DEFAULT_TIME_ZONE;
   const createdAt = now.toISOString();
   const company = budgets.find((b) => b.scope === 'company' && b.limit > 0);
   const depts = budgets.filter(
@@ -336,9 +356,9 @@ export function proposeAutoChanges(input: EngineInput): AutoPolicyChange[] {
 
   const limits = new Map<string, number>(depts.map((b) => [b.refId as string, b.limit]));
   const paces = new Map<string, Pace>(
-    depts.map((b) => [b.refId as string, paceFor(spentForDept(b.refId as string), b.limit, 'year', now)])
+    depts.map((b) => [b.refId as string, paceFor(spentForDept(b.refId as string), b.limit, 'year', now, tz)])
   );
-  const elapsed = periodElapsed('year', now);
+  const elapsed = periodElapsed('year', now, tz);
   if (elapsed < MIN_ELAPSED) {
     // Too early in the year to trust a run-rate; only hard overruns count.
     for (const [d, p] of paces) if (p.used < 1) paces.set(d, { ...p, projected: p.spent, ratio: p.used });
@@ -593,6 +613,9 @@ export interface OutgoingEmail {
   template: TemplateName;
   to: string;
   data: Record<string, unknown>;
+  /** When set, the email is sent at most once per key (claimed server-side
+   *  via /api/budget-alerts/claim before sending). */
+  dedupeKey?: string;
 }
 
 /** Company admins who should hear about budget health (+ the dept's own admin). */
@@ -641,17 +664,26 @@ export interface GuardResult {
  * One pass of the budget guard: fire new budget alerts, then (per mode)
  * refresh recommendations or apply changes automatically.
  */
-export function runGuard(
-  s0: AppState,
-  spentFor: (scope: BudgetScope, refId: string | null) => number,
-  now = new Date()
-): GuardResult {
+export function runGuard(s0: AppState, spentFor?: SpentFor, now = new Date()): GuardResult {
   let s = s0;
   const emails: OutgoingEmail[] = [];
+  const tz = companyTimeZone(s0.company);
+  // Default: committed booking spend in each budget's current period.
+  const spend: SpentFor =
+    spentFor ??
+    ((scope, refId, o) =>
+      spendForPeriod(
+        s0.bookings,
+        scope,
+        refId,
+        o?.period ?? budgetPeriodFor(s0.budgets, scope, refId),
+        o?.now ?? now,
+        tz
+      ));
 
   // --- budget alerts ---
   const sent = { ...(s.budgetAlertsSent ?? {}) };
-  const alerts = computeBudgetAlerts(s.budgets, spentFor, sent, now);
+  const alerts = computeBudgetAlerts(s.budgets, spend, sent, now, tz);
   for (const a of alerts) {
     for (const k of a.keys) sent[k] = now.toISOString();
     s = notify(s, { kind: 'budget_alert', title: a.title, body: a.message, href: '/app/budget-guard', tone: a.tone }, now);
@@ -659,6 +691,9 @@ export function runGuard(
       emails.push({
         template: 'budgetAlert',
         to: u.email,
+        // Server-side idempotency: one email per budget, period, threshold and
+        // recipient, however many browsers run the guard.
+        dedupeKey: `${a.keys[0]}:${u.email.toLowerCase()}`,
         data: {
           name: u.name.split(' ')[0],
           company: s.company.name,
@@ -670,6 +705,7 @@ export function runGuard(
           limit: a.pace.limit,
           projected: a.pace.projected,
           used: a.pace.used,
+          period: a.periodLabel,
         },
       });
     }
@@ -685,7 +721,7 @@ export function runGuard(
 
   const proposals = proposeAutoChanges({
     budgets: s.budgets,
-    spentForDept: (d) => spentFor('department', d),
+    spentForDept: (d) => spend('department', d, { period: 'year', now }),
     policies: s.policies,
     rules: ap.rules,
     deptModes: s.departmentApprovalModes ?? {},
@@ -693,6 +729,7 @@ export function runGuard(
     log: ap.log,
     dismissed: ap.dismissed ?? {},
     now,
+    tz,
   });
 
   if (ap.mode === 'auto') {

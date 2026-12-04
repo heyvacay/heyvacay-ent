@@ -4,7 +4,8 @@ import Link from 'next/link';
 import { useStore } from '@/lib/store';
 import { Badge, Button, Card, cn } from '@/components/app/ui';
 import { Check, Receipt } from '@/components/icons';
-import { money2, shortDate } from '@/lib/format';
+import { shortDate } from '@/lib/format';
+import { expenseAmountLabel, fxAmountTitle } from '@/lib/fx';
 import type { Expense } from '@/lib/types';
 import { evaluateExpenseFull, expenseRef, isFilledLine } from '@/lib/expenseRules';
 import { hasExpensePolicies } from '@/lib/expensePolicy';
@@ -107,8 +108,11 @@ export function ExpenseList({
               </div>
 
               <div className="flex shrink-0 items-center justify-between gap-3 sm:flex-col sm:items-end">
-                <p className="font-display text-lg font-bold tabular-nums text-slate-900">
-                  {money2(e.amount)}
+                <p
+                  className="font-display text-lg font-bold tabular-nums text-slate-900"
+                  title={fxAmountTitle(e)}
+                >
+                  {expenseAmountLabel(e, state.company.currency)}
                 </p>
                 <div className="flex flex-wrap items-center justify-end gap-2">
                   {reviewable ? (

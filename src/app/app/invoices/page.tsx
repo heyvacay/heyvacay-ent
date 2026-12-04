@@ -6,7 +6,7 @@ import { Button, Card, PageHeader, cn } from '@/components/app/ui';
 import { Check, Receipt, Shield } from '@/components/icons';
 import { money2, shortDate } from '@/lib/format';
 import { downloadInvoicePdf } from '@/lib/invoicePdf';
-import { REMIT, TAX_NOTE, invoiceCoverage, type InvoiceView } from '@/lib/sharedInvoices';
+import { REMIT, TAX_NOTE, invoiceCoverage, lateFeeSentence, type InvoiceView } from '@/lib/sharedInvoices';
 import { useEnterpriseInvoices } from '@/components/invoices/useEnterpriseInvoices';
 import { StatusBadge, longDate } from '@/components/invoices/InvoiceUi';
 import { InvoiceDetailModal } from '@/components/invoices/InvoiceDetailModal';
@@ -119,7 +119,7 @@ export default function InvoicesPage() {
                 {money2(stats.overdue)} past due
               </p>
               <p className="text-sm text-red-700/80 dark:text-red-300/90">
-                A 3% late fee applies for each week past due.
+                {lateFeeSentence(overdueList[0]?.terms)}
                 {net30 &&
                   ' At 3 weeks, invoiced bookings switch to card-only; at 4 weeks new bookings pause until the balance clears.'}
               </p>

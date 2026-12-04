@@ -118,6 +118,7 @@ const memCompany = (id: string) => {
 type DocClient = {
   query: (args: unknown) => Promise<{ Items?: Row[]; LastEvaluatedKey?: unknown }>;
   batchWrite: (args: unknown) => Promise<unknown>;
+  put: (args: unknown) => Promise<unknown>;
 };
 
 let docClientPromise: Promise<DocClient | null> | null = null;
@@ -142,6 +143,7 @@ async function getDocClient(): Promise<DocClient | null> {
             LastEvaluatedKey?: unknown;
           }>,
         batchWrite: (args: unknown) => doc.send(new lib.BatchWriteCommand(args as never)),
+        put: (args: unknown) => doc.send(new lib.PutCommand(args as never)),
       };
     } catch (err) {
       console.warn('[workspace] DynamoDB unavailable, using in-memory store:', (err as Error)?.message);
@@ -479,6 +481,44 @@ export async function putCollectionItem(
 ): Promise<void> {
   if (!pk || !key) return;
   await putOne(pk, `${prefix}#${key}`, item);
+}
+
+/**
+ * Write ONE item at `<prefix>#<key>` only if nothing is stored there yet.
+ * Returns true when this caller created it (DynamoDB conditional put, so it is
+ * atomic across server instances), false when it already existed. Used as an
+ * idempotency claim, e.g. "this budget alert was already sent this period".
+ */
+export async function claimCollectionItem(
+  pk: string,
+  prefix: string,
+  key: string,
+  item: unknown
+): Promise<boolean> {
+  if (!pk || !key) return false;
+  const sk = `${prefix}#${key}`;
+  const local = memCompany(pk);
+  const doc = await getDocClient();
+  if (!doc) {
+    if (local.has(sk)) return false;
+    local.set(sk, { pk, sk, data: item } as Row);
+    return true;
+  }
+  try {
+    await doc.put({
+      TableName: WORKSPACE_TABLE,
+      Item: { pk, sk, data: item },
+      ConditionExpression: 'attribute_not_exists(sk)',
+    });
+    local.set(sk, { pk, sk, data: item } as Row);
+    return true;
+  } catch (err) {
+    if ((err as { name?: string })?.name === 'ConditionalCheckFailedException') return false;
+    // Store unreachable: fall back to this process's memory so we still dedupe locally.
+    if (local.has(sk)) return false;
+    local.set(sk, { pk, sk, data: item } as Row);
+    return true;
+  }
 }
 
 /** Read ONE item at `<prefix>#<key>` (null when missing). */

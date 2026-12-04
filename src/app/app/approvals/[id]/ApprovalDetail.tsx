@@ -19,6 +19,8 @@ import {
   cn,
 } from '@/components/app/ui';
 import { money, num, dateRange } from '@/lib/format';
+import { companyTimeZone } from '@/lib/dates';
+import { bookingSpendDay, budgetWindow } from '@/lib/budgetPeriod';
 import { sendEmail } from '@/lib/email';
 import { BookingChat } from '@/components/app/BookingChat';
 import { CustomFieldsSummary } from '@/components/app/CheckoutFields';
@@ -172,9 +174,16 @@ export default function ApprovalDetail({ id }: { id: string }) {
     (x) => x.scope === 'department' && x.refId === b.department
   );
   const budget = empBudget ?? deptBudget;
-  const spent = empBudget
+  // Period spend so far, excluding this request (it's added on top below) so
+  // a pending trip isn't counted twice.
+  const scopeSpent = empBudget
     ? spentForScope('employee', b.travelerId)
     : spentForScope('department', b.department);
+  const tz = companyTimeZone(state.company);
+  const win = budget ? budgetWindow(budget.period, Date.now(), tz) : null;
+  const day = bookingSpendDay(b, tz);
+  const selfCounted = !!win && b.status !== 'cancelled' && day >= win.start && day < win.end;
+  const spent = Math.max(0, scopeSpent - (selfCounted ? b.price : 0));
   const afterPct =
     budget && budget.limit > 0
       ? Math.min(100, Math.round(((spent + b.price) / budget.limit) * 100))

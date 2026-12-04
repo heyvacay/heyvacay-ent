@@ -16,7 +16,8 @@ import { LOGO_WHITE_PNG, LOGO_RATIO } from './logoData';
 import {
   REMIT,
   TAX_NOTE,
-  LATE_PCT_PER_WEEK,
+  lateFeeCountLabel,
+  lateFeeRuleText,
   periodLabel,
   viewInvoice,
   type InvoiceView,
@@ -315,7 +316,7 @@ function totals(c: Ctx, inv: SharedInvoice, v: InvoiceView) {
   ];
   if (v.lateFee > 0)
     rows.push({
-      k: `Late fee (${v.weeksLate} wk x ${Math.round(LATE_PCT_PER_WEEK * 100)}%)`,
+      k: `Late fee (${lateFeeCountLabel(v).replace(/×/g, 'x')})`,
       v: usd(v.lateFee),
       color: RED,
     });
@@ -392,9 +393,9 @@ function statusSection(c: Ctx, inv: SharedInvoice, v: InvoiceView) {
     });
   } else if (v.overdue) {
     msgs.push({
-      s: `This invoice is ${v.daysOverdue} day${v.daysOverdue === 1 ? '' : 's'} past due. A late fee of ${Math.round(
-        LATE_PCT_PER_WEEK * 100
-      )}% of the invoice total applies for each week past the due date${v.paid > 0 ? `; ${usd(v.paid)} has been received so far` : ''}.`,
+      s: `This invoice is ${v.daysOverdue} day${v.daysOverdue === 1 ? '' : 's'} past due. Late fee per your contract: ${lateFeeRuleText(
+        v.terms
+      ).replace(/^N/, 'n')}${v.paid > 0 ? `; ${usd(v.paid)} has been received so far` : ''}.`,
       color: RED,
       bold: true,
     });
@@ -496,6 +497,8 @@ export function buildInvoicePdf(inv: SharedInvoice, now: number = Date.now()): j
     creator: 'HeyVacay Enterprise',
   });
   const v = viewInvoice(inv, now);
+  // Due date + terms recomputed from the company's payment terms.
+  inv = v.inv;
   const c: Ctx = { pdf, y: 0 };
   header(c, inv, v);
   parties(c, inv);

@@ -16,14 +16,97 @@
  * taxes and fees, so an invoice total is exactly the sum of its line items.
  */
 
+import { DEFAULT_TIME_ZONE, dayKey } from './dates';
+
 /* ------------------------------------------------------------------ */
 /* Terms                                                               */
 /* ------------------------------------------------------------------ */
 
-/** Booking invoices are issued every 30 days (calendar month) and due Net 10. */
-export const INVOICE_DUE_DAYS = 10;
-/** Late fee: 3% of the invoice total per week (or part week) past due. */
-export const LATE_PCT_PER_WEEK = 0.03;
+/**
+ * Payment terms are PER COMPANY and come from the signed contract. Only
+ * HeyVacay staff can change them (Nova → company → Invoices → Payment terms);
+ * the server attaches them to every invoice it returns (`companyTerms`) and
+ * every due date / late fee is computed from them — nothing is hard-coded.
+ *
+ * Defaults until staff enter the contract's terms: Net 30, NO late fee.
+ */
+export type LateFeeInterval = 'none' | 'once' | 'week' | 'month';
+
+export interface InvoiceTerms {
+  /** Net N — days from issue to due (booking invoices). */
+  dueDays: number;
+  /** Late fee as a percent of the invoice total per interval (e.g. 1.5). 0 = none. */
+  lateFeePct: number;
+  /** How often the late fee is charged: once, per week or per 30 days late. */
+  lateFeeInterval: LateFeeInterval;
+  /** Days after the due date before any late fee (or collections step) applies. */
+  graceDays: number;
+  /** Where the terms come from, e.g. "MSA signed 2026-03-02 §4". */
+  note?: string;
+  updatedBy?: string;
+  updatedAt?: string;
+}
+
+export const DEFAULT_INVOICE_TERMS: InvoiceTerms = {
+  dueDays: 30,
+  lateFeePct: 0,
+  lateFeeInterval: 'none',
+  graceDays: 0,
+};
+
+/** @deprecated terms are per company — use DEFAULT_INVOICE_TERMS.dueDays / the company's terms. */
+export const INVOICE_DUE_DAYS = DEFAULT_INVOICE_TERMS.dueDays;
+
+const clampNum = (v: unknown, min: number, max: number, dflt: number) => {
+  const n = Number(v);
+  return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : dflt;
+};
+
+/** Valid, defaulted terms from anything stored / sent. */
+export function normalizeTerms(t?: Partial<InvoiceTerms> | null): InvoiceTerms {
+  const d = DEFAULT_INVOICE_TERMS;
+  if (!t || typeof t !== 'object') return { ...d };
+  const interval: LateFeeInterval = (['none', 'once', 'week', 'month'] as const).includes(
+    t.lateFeeInterval as LateFeeInterval
+  )
+    ? (t.lateFeeInterval as LateFeeInterval)
+    : d.lateFeeInterval;
+  const pct = Math.round(clampNum(t.lateFeePct, 0, 25, 0) * 100) / 100;
+  return {
+    dueDays: Math.round(clampNum(t.dueDays, 0, 180, d.dueDays)),
+    lateFeePct: interval === 'none' ? 0 : pct,
+    lateFeeInterval: pct > 0 ? interval : 'none',
+    graceDays: Math.round(clampNum(t.graceDays, 0, 90, d.graceDays)),
+    note: t.note ? String(t.note).slice(0, 200) : undefined,
+    updatedBy: t.updatedBy ? String(t.updatedBy).slice(0, 120) : undefined,
+    updatedAt: t.updatedAt ? String(t.updatedAt).slice(0, 40) : undefined,
+  };
+}
+
+/** "Net 30". */
+export function termsLabel(t?: Partial<InvoiceTerms> | null): string {
+  const n = normalizeTerms(t);
+  return n.dueDays === 0 ? 'Due on receipt' : `Net ${n.dueDays}`;
+}
+
+const intervalWord: Record<LateFeeInterval, string> = { none: '', once: 'one-time', week: 'week', month: '30 days' };
+
+/** "No late fee" · "1.5% per 30 days late, after a 5-day grace period" · "5% one-time late fee". */
+export function lateFeeRuleText(t?: Partial<InvoiceTerms> | null): string {
+  const n = normalizeTerms(t);
+  if (n.lateFeeInterval === 'none' || n.lateFeePct <= 0) return 'No late fee';
+  const grace = n.graceDays > 0 ? `, after a ${n.graceDays}-day grace period` : '';
+  if (n.lateFeeInterval === 'once') return `${n.lateFeePct}% one-time late fee${grace}`;
+  return `${n.lateFeePct}% late fee per ${intervalWord[n.lateFeeInterval]} late${grace}`;
+}
+
+/** One sentence for customer-facing copy about late fees. */
+export function lateFeeSentence(t?: Partial<InvoiceTerms> | null): string {
+  const n = normalizeTerms(t);
+  if (n.lateFeeInterval === 'none' || n.lateFeePct <= 0) return 'No late fee applies under your contract.';
+  return `Per your contract: ${lateFeeRuleText(n)}.`;
+}
+
 /** Shown on invoices instead of a tax line. */
 export const TAX_NOTE = 'Taxes included in hotel rates';
 
@@ -155,6 +238,9 @@ export interface SharedInvoice {
   subtotal: number;
   total: number;
   lateFeeWaived?: boolean;
+  /** The company's CURRENT payment terms, attached by the server when the
+   *  invoice is read. Never stored on the record (the route strips it). */
+  companyTerms?: InvoiceTerms;
   reports: PaymentReport[];
   payments: PaymentReceipt[];
   voided?: InvoiceVoid;
@@ -195,9 +281,9 @@ function localDay(iso: string): number {
   return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])).getTime();
 }
 
+/** Today as a calendar day in HeyVacay's billing zone (same on every device). */
 function startOfToday(now: number): number {
-  const d = new Date(now);
-  return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  return localDay(dayKey(new Date(now), DEFAULT_TIME_ZONE));
 }
 
 export function isoDate(t: number): string {
@@ -231,12 +317,20 @@ export type InvoiceStatus =
   | 'void';
 
 export interface InvoiceView {
+  /** The invoice with `due` and `terms` recomputed from the company's terms. */
   inv: SharedInvoice;
+  /** The company's payment terms this view was computed with. */
+  terms: InvoiceTerms;
+  /** Effective due date (YYYY-MM-DD). */
+  due: string;
+  /** Late-fee intervals charged (weeks, 30-day periods, or 1 for a one-time fee). */
+  lateFeePeriods: number;
   status: InvoiceStatus;
   /** Past due with a balance and no pending payment report. Drives red styling. */
   overdue: boolean;
   issuedYet: boolean;
   daysOverdue: number;
+  /** Whole/part weeks past due after the grace period (drives collections). */
   weeksLate: number;
   lateFee: number;
   /** total + lateFee */
@@ -251,12 +345,45 @@ export interface InvoiceView {
   lastReceipt?: PaymentReceipt;
 }
 
+/** Due date under the company's terms: booking (period) invoices are issued
+ *  + Net N; a custom invoice keeps the due date staff set when creating it. */
+export function effectiveDue(inv: Pick<SharedInvoice, 'kind' | 'issued' | 'due'>, terms: InvoiceTerms): string {
+  if (inv.kind === 'period' && /^\d{4}-\d{2}-\d{2}$/.test(inv.issued || '')) return addDaysISO(inv.issued, terms.dueDays);
+  return inv.due;
+}
+
+/** Late fee owed for `daysLate` days past due (after grace), per the terms. */
+export function lateFeeFor(total: number, daysLate: number, terms: InvoiceTerms): { fee: number; periods: number } {
+  if (total <= 0 || daysLate <= 0 || terms.lateFeePct <= 0 || terms.lateFeeInterval === 'none') return { fee: 0, periods: 0 };
+  const periods =
+    terms.lateFeeInterval === 'once' ? 1 : Math.ceil(daysLate / (terms.lateFeeInterval === 'week' ? 7 : 30));
+  return { fee: round2(total * (terms.lateFeePct / 100) * periods), periods };
+}
+
+/** "2 wk × 1.5%" · "1 mo × 1.5%" (a month = 30 days) · "one-time 5%" — for fee breakdowns. */
+export function lateFeeCountLabel(v: Pick<InvoiceView, 'terms' | 'lateFeePeriods'>): string {
+  const t = v.terms;
+  if (t.lateFeeInterval === 'once') return `one-time ${t.lateFeePct}%`;
+  if (t.lateFeeInterval === 'week') return `${v.lateFeePeriods} wk × ${t.lateFeePct}%`;
+  if (t.lateFeeInterval === 'month') return `${v.lateFeePeriods} mo × ${t.lateFeePct}%`;
+  return 'no late fee';
+}
+
 /**
- * Everything the UI needs about an invoice right now. Late fees accrue weekly
- * from the due date until money is received — the clock stops at the date a
- * pending payment report says the money was sent, or at the final receipt.
+ * Everything the UI needs about an invoice right now, under the company's
+ * payment terms (`terms`, else the `companyTerms` the server attached, else
+ * Net 30 with no late fee). Late fees accrue from the due date + grace period
+ * until money is received — the clock stops at the date a pending payment
+ * report says the money was sent, or at the final receipt.
  */
-export function viewInvoice(inv: SharedInvoice, now: number = Date.now()): InvoiceView {
+export function viewInvoice(
+  inv0: SharedInvoice,
+  now: number = Date.now(),
+  termsIn?: Partial<InvoiceTerms> | null
+): InvoiceView {
+  const terms = normalizeTerms(termsIn ?? inv0.companyTerms);
+  const due = effectiveDue(inv0, terms);
+  const inv: SharedInvoice = due === inv0.due && inv0.kind !== 'period' ? inv0 : { ...inv0, due, terms: inv0.kind === 'period' ? termsLabel(terms) : inv0.terms };
   const today = startOfToday(now);
   const paid = round2((inv.payments ?? []).reduce((s, p) => s + (Number(p.amount) || 0), 0));
   const reports = inv.reports ?? [];
@@ -275,12 +402,11 @@ export function viewInvoice(inv: SharedInvoice, now: number = Date.now()): Invoi
   if (pendingReport?.sentDate) clock = Math.min(clock, localDay(pendingReport.sentDate));
   if (settledOnPrincipal && lastReceipt) clock = Math.min(clock, localDay(lastReceipt.receivedAt));
 
-  const daysLateAtClock = Math.max(0, Math.round((clock - dueDay) / DAY));
+  // Grace days push the start of late fees (and collections) past the due date.
+  const daysLateAtClock = Math.max(0, Math.round((clock - dueDay) / DAY) - terms.graceDays);
   const weeksLate = daysLateAtClock > 0 ? Math.ceil(daysLateAtClock / 7) : 0;
-  const lateFee =
-    inv.lateFeeWaived || total <= 0 || weeksLate === 0
-      ? 0
-      : Math.ceil(total * LATE_PCT_PER_WEEK * weeksLate);
+  const fee = inv.lateFeeWaived ? { fee: 0, periods: 0 } : lateFeeFor(total, daysLateAtClock, terms);
+  const lateFee = fee.fee;
   const amountDue = round2(total + lateFee);
   const balance = round2(amountDue - paid);
   const daysOverdue = Math.max(0, Math.round((today - dueDay) / DAY));
@@ -298,6 +424,9 @@ export function viewInvoice(inv: SharedInvoice, now: number = Date.now()): Invoi
 
   return {
     inv,
+    terms,
+    due,
+    lateFeePeriods: fee.periods,
     status,
     overdue,
     issuedYet,
@@ -331,7 +460,8 @@ export function sortInvoices<T extends { inv: SharedInvoice } | SharedInvoice>(l
 export type InvoiceDunningLevel = 'ok' | 'late' | 'card_only' | 'paused';
 
 /**
- *   • 1–2 weeks late → 3%/week late fee (still bookable)
+ * Weeks are counted past the due date + the company's grace days:
+ *   • 1–2 weeks late → late fee per the company's terms, if any (still bookable)
  *   • 3 weeks late   → invoiced (ACH) bookings disabled; a card is required
  *   • 4+ weeks late  → new bookings paused until the balance clears
  * Invoices with a payment report awaiting confirmation don't count against the
@@ -402,10 +532,10 @@ export function bookingCategory(type?: string): string {
   return 'Travel';
 }
 
-/** The 30-day invoice period a booking falls into (YYYY-MM, by createdAt). */
-export function periodKeyOf(iso: string): string {
-  const d = new Date(iso);
-  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
+/** The monthly invoice period a booking falls into (YYYY-MM of its booking
+ *  date, as a calendar day in the company's time zone — see ./dates). */
+export function periodKeyOf(iso: string, tz: string = DEFAULT_TIME_ZONE): string {
+  return dayKey(iso, tz).slice(0, 7);
 }
 
 export const periodInvoiceId = (period: string) => `inv_p_${period}`;
@@ -417,8 +547,9 @@ function nightsBetween(a: string, b: string): number {
 
 /**
  * Build the booking invoices a company SHOULD have from its confirmed bookings:
- * one per calendar month, issued on the 28th, due Net 10. Line totals are the
- * booking price exactly — hotel rates already include taxes and fees.
+ * one per calendar month, issued on the 28th, due per the company's terms
+ * (default Net 30). Line totals are the booking price exactly — hotel rates
+ * already include taxes and fees.
  */
 export function buildPeriodInvoices(input: {
   companyId: string;
@@ -426,11 +557,15 @@ export function buildPeriodInvoices(input: {
   userName: (id: string) => string;
   billTo: InvoiceBillTo;
   nowIso: string;
+  terms?: Partial<InvoiceTerms> | null;
+  timeZone?: string;
 }): SharedInvoice[] {
+  const terms = normalizeTerms(input.terms);
   const byPeriod = new Map<string, BookingLike[]>();
   for (const b of input.bookings ?? []) {
     if (b.status !== 'confirmed') continue;
-    const k = periodKeyOf(b.createdAt);
+    const k = periodKeyOf(b.createdAt, input.timeZone);
+    if (!k) continue;
     byPeriod.set(k, [...(byPeriod.get(k) ?? []), b]);
   }
   return [...byPeriod.entries()].map(([period, list]) => {
@@ -469,8 +604,8 @@ export function buildPeriodInvoices(input: {
       number: `HV-${period.replace('-', '')}`,
       billTo: input.billTo,
       issued,
-      due: addDaysISO(issued, INVOICE_DUE_DAYS),
-      terms: `Net ${INVOICE_DUE_DAYS}`,
+      due: addDaysISO(issued, terms.dueDays),
+      terms: termsLabel(terms),
       lines,
       subtotal: total,
       total,

@@ -22,7 +22,9 @@
  * harness under plain Node: see tests/reporting.test.ts.
  */
 
-import type { AppState, Booking, Expense } from './types';
+import type { AppState, Booking, Budget, BudgetScope, Expense } from './types';
+import { companyTimeZone, dayKey } from './dates';
+import { budgetWindow, spendForPeriod } from './budgetPeriod';
 
 /* =================================================================== */
 /*  Types                                                               */
@@ -457,6 +459,9 @@ function flightAirlineAndCity(b: Booking): { airline?: string; city?: string } {
 
 export function buildFacts(state: AppState, domain: Domain, basis: 'booked' | 'travel'): Fact[] {
   const users = new Map(state.users.map((u) => [u.id, u]));
+  // Timestamps → calendar day in the COMPANY's time zone (bare dates unchanged).
+  const tz = companyTimeZone(state.company);
+  const day = (s: string | undefined) => dayKey(s, tz);
   const nameOf = (id: string) => users.get(id)?.name ?? 'Unknown';
   const out: Fact[] = [];
 
@@ -967,12 +972,12 @@ function runBudget(
   notes: string[]
 ): ReportAnswer {
   // Same definition as the Budgets page / spentForScope: committed (non-
-  // cancelled) bookings against each budget.
-  const live = state.bookings.filter((b) => b.status !== 'cancelled');
-  const spent = (scope: string, ref: string | null) =>
-    live
-      .filter((b) => (scope === 'company' ? true : scope === 'department' ? b.department === ref : b.travelerId === ref))
-      .reduce((s, b) => s + (b.price || 0), 0);
+  // cancelled) bookings in each budget's CURRENT period (booking date, company
+  // time zone) — see src/lib/budgetPeriod.ts.
+  const tz = companyTimeZone(state.company);
+  const nowAt = Date.now();
+  const spent = (scope: BudgetScope, ref: string | null, period: Budget['period']) =>
+    spendForPeriod(state.bookings, scope, ref, period, nowAt, tz);
   const users = new Map(state.users.map((u) => [u.id, u]));
   const deptF = spec.filters.find((f) => f.dim === 'department');
   const personF = spec.filters.find((f) => f.dim === 'person');
@@ -984,7 +989,8 @@ function runBudget(
     return true;
   });
   const rows: ReportRow[] = budgets.map((b) => {
-    const used = spent(b.scope, b.refId);
+    const used = spent(b.scope, b.refId, b.period);
+    const win = budgetWindow(b.period, nowAt, tz);
     const label = b.scope === 'employee' ? users.get(b.refId ?? '')?.name ?? b.label : b.label;
     return {
       key: b.id,
@@ -992,7 +998,7 @@ function runBudget(
       value: used,
       count: 0,
       cap: b.limit,
-      detail: `${formatValue(used, 'money')} of ${formatValue(b.limit, 'money')} (${b.limit > 0 ? Math.round((used / b.limit) * 100) : 0}%) · ${formatValue(Math.max(0, b.limit - used), 'money')} left · per ${b.period}`,
+      detail: `${formatValue(used, 'money')} of ${formatValue(b.limit, 'money')} (${b.limit > 0 ? Math.round((used / b.limit) * 100) : 0}%) · ${formatValue(Math.max(0, b.limit - used), 'money')} left · ${win.label}`,
     };
   });
   rows.sort((a, b) => (b.cap ? b.value / b.cap : 0) - (a.cap ? a.value / a.cap : 0));
@@ -1007,7 +1013,7 @@ function runBudget(
     const r = rows[0];
     summary = `${r.label} has used the largest share of its budget — ${r.detail}.`;
   }
-  const appliedB = applied.filter((a) => a.label !== 'Period').concat({ label: 'Spend counted', value: 'Committed bookings (excl. cancelled), as on Budgets' });
+  const appliedB = applied.filter((a) => a.label !== 'Period').concat({ label: 'Spend counted', value: 'Committed bookings (excl. cancelled) in each budget’s current period, as on Budgets' });
   return { kind: 'answer', spec, title, summary, applied: appliedB, notes, rows, total: rows.reduce((s, r) => s + r.value, 0), matched: rows.length, format: 'money', chronological: false };
 }
 

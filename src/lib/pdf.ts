@@ -689,7 +689,15 @@ export function expenseReportPdf(data: ExpenseReportData) {
   const e = data.expense;
   const m2 = (n: number) =>
     `${n < 0 ? '-' : ''}$${Math.abs(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-  brandHeader(d, `Expense report · ${data.ref}`, pdfSafe(`${e.merchant} · ${m2(e.amount)}`));
+  // Foreign receipts: items/tax/tip are in the receipt currency (ISO code, as
+  // the PDF font has no ¥/€ glyphs); the bill total shows both amounts.
+  const fxCur = e.currency && e.originalAmount != null ? e.currency : null;
+  const mi = (n: number) =>
+    fxCur ? `${n < 0 ? '-' : ''}${fxCur} ${Math.abs(n).toLocaleString('en-US', { maximumFractionDigits: 2 })}` : m2(n);
+  const billTotal = fxCur
+    ? `${mi(e.originalAmount as number)} (~${m2(e.amount)}${e.fx?.estimated ? ' est.' : ''})`
+    : m2(e.amount);
+  brandHeader(d, `Expense report · ${data.ref}`, pdfSafe(`${e.merchant} · ${billTotal}`));
 
   // Status line.
   paragraph(
@@ -824,10 +832,10 @@ export function expenseReportPdf(data: ExpenseReportData) {
       descLines.forEach((ln, k) => d.pdf.text(ln, colX.desc + 6, d.y + k * 12));
       d.pdf.setTextColor(...SLATE);
       d.pdf.text(String(li.quantity), colX.qty, d.y, { align: 'right' });
-      d.pdf.text(m2(li.unitPrice), colX.unit + 40, d.y, { align: 'right' });
+      d.pdf.text(mi(li.unitPrice), colX.unit + 40, d.y, { align: 'right' });
       d.pdf.setFont('helvetica', 'bold');
       d.pdf.setTextColor(...NAVY);
-      d.pdf.text(m2(li.total), colX.total - 6, d.y, { align: 'right' });
+      d.pdf.text(mi(li.total), colX.total - 6, d.y, { align: 'right' });
       let yy = d.y + descLines.length * 12;
       if (lowConf) {
         d.pdf.setFont('helvetica', 'normal');
@@ -858,12 +866,12 @@ export function expenseReportPdf(data: ExpenseReportData) {
   };
   d.y += 4;
   if (items.length) {
-    totalsRow('Items subtotal', m2(data.recon.itemsSum));
-    if (data.recon.tax) totalsRow('Tax', m2(data.recon.tax));
-    if (data.recon.tip) totalsRow('Tip', m2(data.recon.tip));
-    if (data.recon.adjustments) totalsRow('Fees / discounts', m2(data.recon.adjustments));
+    totalsRow('Items subtotal', mi(data.recon.itemsSum));
+    if (data.recon.tax) totalsRow('Tax', mi(data.recon.tax));
+    if (data.recon.tip) totalsRow('Tip', mi(data.recon.tip));
+    if (data.recon.adjustments) totalsRow('Fees / discounts', mi(data.recon.adjustments));
   }
-  totalsRow('Bill total', m2(e.amount), true, NAVY);
+  totalsRow('Bill total', pdfSafe(billTotal), true, NAVY);
   if (items.length) {
     paragraph(
       d,

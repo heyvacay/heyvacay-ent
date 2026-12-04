@@ -8,6 +8,7 @@
  * is prompted to reach out. Today this is a cross-store localStorage write;
  * when the backends are live it becomes an API call to ent.sales.nova.
  */
+import { DEFAULT_TIME_ZONE, todayKey } from './dates';
 import { ONBOARDING_TEMPLATE, type SalesCompany, type Tier } from './crm';
 
 const KEY = 'hv_crm_demo_v2';
@@ -28,7 +29,7 @@ export function pushSignupToCrm(p: {
     if (companies.some((c) => c.id === p.companyId)) return;
 
     const id = p.companyId;
-    const today = new Date().toISOString().slice(0, 10);
+    const today = todayKey(DEFAULT_TIME_ZONE); // calendar day in HeyVacay's zone, not UTC
     const tier: Tier =
       p.annualSpend > 2_000_000 ? 'Enterprise' : p.annualSpend > 500_000 ? 'Mid-Market' : 'SMB';
 

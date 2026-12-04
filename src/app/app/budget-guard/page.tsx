@@ -9,6 +9,8 @@ import { Check, ShieldSpark } from '@/components/icons';
 import { money, pct } from '@/lib/format';
 import { paceFor, paceStatus, type Pace, type PaceStatus } from '@/lib/autoPolicy';
 import type { AutoPolicyMode, Budget } from '@/lib/types';
+import { companyTimeZone } from '@/lib/dates';
+import { budgetWindow } from '@/lib/budgetPeriod';
 
 const MODE_LABEL: Record<AutoPolicyMode, { label: string; color: 'slate' | 'brand' | 'green'; sub: string }> = {
   off: { label: 'Off', color: 'slate', sub: 'Watching and alerting only' },
@@ -34,20 +36,24 @@ const periodWord = (p: Budget['period']) => (p === 'month' ? 'month' : p === 'qu
 export default function BudgetGuardPage() {
   const { state, autoPolicy, spentForScope } = useStore();
   const now = useMemo(() => new Date(), []);
+  const tz = companyTimeZone(state.company);
 
   const company = state.budgets.find((b) => b.scope === 'company' && b.limit > 0);
-  const companyPace = company ? paceFor(spentForScope('company', null), company.limit, company.period, now) : null;
+  const companyPace = company
+    ? paceFor(spentForScope('company', null, { period: company.period, now }), company.limit, company.period, now, tz)
+    : null;
+  const companyWindow = budgetWindow(company?.period ?? 'year', now, tz);
 
   const depts = useMemo(
     () =>
       state.budgets
         .filter((b) => b.scope === 'department' && b.limit > 0 && b.period !== 'trip')
         .map((b) => {
-          const p = paceFor(spentForScope(b.scope, b.refId), b.limit, b.period, now);
-          return { b, p, status: paceStatus(p) };
+          const p = paceFor(spentForScope(b.scope, b.refId, { period: b.period, now }), b.limit, b.period, now, tz);
+          return { b, p, status: paceStatus(p), period: budgetWindow(b.period, now, tz).label };
         })
         .sort((a, z) => RANK[a.status] - RANK[z.status] || z.p.ratio - a.p.ratio),
-    [state.budgets, spentForScope, now]
+    [state.budgets, spentForScope, now, tz]
   );
   const unbudgeted = state.budgets.filter((b) => b.scope === 'department' && b.limit <= 0);
   const flagged = depts.filter((d) => d.status !== 'ok').length;
@@ -71,7 +77,7 @@ export default function BudgetGuardPage() {
         <StatCard
           label="Company budget"
           value={company ? money(company.limit) : '—'}
-          sub={company ? 'Fixed — Budget Guard never changes it' : 'Not set yet'}
+          sub={company ? `${companyWindow.label} · fixed — Budget Guard never changes it` : 'Not set yet'}
         />
         <StatCard
           label="On pace for"
@@ -150,8 +156,8 @@ export default function BudgetGuardPage() {
               </div>
             )}
             <ul className="space-y-3">
-              {depts.map(({ b, p, status }) => (
-                <PaceRow key={b.id} b={b} p={p} status={status} />
+              {depts.map(({ b, p, status, period }) => (
+                <PaceRow key={b.id} b={b} p={p} status={status} period={period} />
               ))}
             </ul>
           </>
@@ -174,7 +180,7 @@ export default function BudgetGuardPage() {
   );
 }
 
-function PaceRow({ b, p, status }: { b: Budget; p: Pace; status: PaceStatus }) {
+function PaceRow({ b, p, status, period }: { b: Budget; p: Pace; status: PaceStatus; period: string }) {
   const st = STATUS[status];
   const fill = Math.min(100, Math.round(p.used * 100));
   const tick = Math.min(100, Math.max(0, Math.round(p.elapsed * 100)));
@@ -192,7 +198,7 @@ function PaceRow({ b, p, status }: { b: Budget; p: Pace; status: PaceStatus }) {
           <Badge color={st.badge}>{st.label}</Badge>
         </span>
         <span className="text-sm tabular-nums text-slate-500">
-          {money(p.spent)} <span className="text-slate-400">/ {money(p.limit)}</span>
+          {money(p.spent)} <span className="text-slate-400">/ {money(p.limit)} · {period}</span>
         </span>
       </div>
       <div className="relative mt-3">

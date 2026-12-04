@@ -22,6 +22,7 @@ import { InvoiceDetailModal } from '@/components/invoices/InvoiceDetailModal';
 import { ConfirmPaymentModal, RejectReportModal } from './ConfirmPaymentModal';
 import { DeleteInvoiceModal } from './DeleteInvoiceModal';
 import { InvoiceComposer } from './InvoiceComposer';
+import { InvoiceTermsCard } from './InvoiceTermsCard';
 
 const migrated = new Set<string>();
 
@@ -52,7 +53,7 @@ export function NovaInvoicesPanel({
 }) {
   const { currentRep, viewerRole } = useCrm();
   const admin = isCrmAdmin(viewerRole);
-  const { invoices, ready, error } = useCompanyInvoices(companyId, { pollMs: 4000 });
+  const { invoices, ready, error, terms } = useCompanyInvoices(companyId, { pollMs: 4000 });
   const [dialog, setDialog] = useState<Dialog>(null);
   const [showDeleted, setShowDeleted] = useState(false);
   const [flash, setFlash] = useState('');
@@ -75,6 +76,7 @@ export function NovaInvoicesPanel({
     bookings: accountState?.bookings,
     userName,
     billTo,
+    terms,
   });
 
   useEffect(() => {
@@ -129,6 +131,8 @@ export function NovaInvoicesPanel({
           + New invoice
         </Button>
       </div>
+
+      <InvoiceTermsCard companyId={companyId} terms={terms} rep={currentRep} canEdit={admin} />
 
       {flash && (
         <p className="border-b border-emerald-100 bg-emerald-50 px-5 py-2 text-sm font-medium text-emerald-700">{flash}</p>
@@ -339,6 +343,7 @@ export function NovaInvoicesPanel({
           billTo={billTo}
           existing={invoices}
           createdBy={currentRep}
+          dueDays={terms?.dueDays}
           onClose={() => setDialog(null)}
           onCreated={(inv) => {
             setDialog({ kind: 'detail', id: inv.id });

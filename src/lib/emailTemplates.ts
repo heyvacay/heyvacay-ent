@@ -337,6 +337,8 @@ export function budgetAlertEmail(d: {
   limit?: number;
   projected?: number;
   used?: number;
+  /** Budget period the numbers cover, e.g. "2026", "Q4 2026", "November 2026". */
+  period?: string;
 }): { subject: string; html: string; text: string } {
   const over = d.kind === 'pct100';
   const usedPct = `${Math.round(Number(d.used ?? 0) * 100)}%`;
@@ -345,8 +347,8 @@ export function budgetAlertEmail(d: {
     <div style="margin:12px 0;padding:12px 14px;border-radius:12px;background:${over ? '#fef2f2' : '#fffbeb'};color:${over ? '#b91c1c' : '#b45309'};font-size:14px;font-weight:600">${esc(d.message)}</div>
     ${kv([
       ['Budget', esc(d.label)],
-      ['Annual limit', money(Number(d.limit ?? 0))],
-      ['Spent so far', `${money(Number(d.spent ?? 0))} (${usedPct})`],
+      [d.period ? `Budget for ${esc(d.period)}` : 'Budget', money(Number(d.limit ?? 0))],
+      [d.period ? `Spent in ${esc(d.period)}` : 'Spent so far', `${money(Number(d.spent ?? 0))} (${usedPct})`],
       ['Projected at this pace', money(Number(d.projected ?? 0))],
     ])}
     <p style="font-size:13px;color:#64748b">We email once per threshold each budget period. With Auto policies on, HeyVacay can also rebalance department budgets and tighten rules to keep you on track.</p>

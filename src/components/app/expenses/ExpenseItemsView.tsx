@@ -1,7 +1,7 @@
 'use client';
 
 import { Check, Shield } from '@/components/icons';
-import { money2 } from '@/lib/format';
+import { expenseAmountLabel, formatMoney } from '@/lib/fx';
 import type { Expense } from '@/lib/types';
 import { reconcile } from '@/lib/expenseRules';
 import { ConfidenceChip, RedExplanation } from './ExpenseBits';
@@ -10,9 +10,12 @@ import { ConfidenceChip, RedExplanation } from './ExpenseBits';
  * Read-only itemized receipt: every line, explanations in red under their
  * line, then subtotal / tax / tip / total and whether it all reconciles.
  */
-export function ExpenseItemsView({ e }: { e: Expense }) {
+export function ExpenseItemsView({ e, companyCurrency = 'USD' }: { e: Expense; companyCurrency?: string }) {
   const items = e.lineItems ?? [];
   const recon = reconcile(e);
+  // Items, tax and tip are in the receipt's currency.
+  const cur = e.currency && e.originalAmount != null ? e.currency : companyCurrency;
+  const money2 = (n: number) => formatMoney(n, cur);
   return (
     <div>
       {items.length === 0 ? (
@@ -69,7 +72,7 @@ export function ExpenseItemsView({ e }: { e: Expense }) {
         <div className="flex items-center justify-between border-t border-slate-100 pt-1.5">
           <span className="font-semibold text-slate-700">Bill total</span>
           <span className="font-display text-lg font-bold tabular-nums text-slate-900">
-            {money2(e.amount)}
+            {expenseAmountLabel(e, companyCurrency)}
           </span>
         </div>
       </div>
